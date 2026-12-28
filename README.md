@@ -1,6 +1,6 @@
 # Farmer ID Card Generation Software
 
-An offline **Python desktop application** built with **PySide6** that extracts farmer details from uploaded Farmer Registration PDF documents and generates personalized Farmer ID cards using a predefined template (`template/front.jpeg` and `template/back.jpeg`).
+An offline **Python desktop application** built with **PySide6** that extracts farmer details from uploaded Farmer Registration PDF documents and generates personalized Farmer ID cards using predefined templates (`template/agricuture/` and `template/ration/`).
 
 ## Current Status (v0.1 — Initial UI)
 - Clean PySide6 desktop interface themed after the AgriRecord Farmer ID template.

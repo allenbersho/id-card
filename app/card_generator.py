@@ -16,8 +16,13 @@ from app.models import FarmerRecord
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = PROJECT_ROOT / "template"
-FRONT_TEMPLATE = TEMPLATE_DIR / "front.jpeg"
-BACK_TEMPLATE = TEMPLATE_DIR / "back.jpeg"
+AGRI_TEMPLATE_DIR = TEMPLATE_DIR / "agricuture"
+RATION_TEMPLATE_DIR = TEMPLATE_DIR / "ration"
+
+FRONT_TEMPLATE = AGRI_TEMPLATE_DIR / "front.jpeg"
+BACK_TEMPLATE = AGRI_TEMPLATE_DIR / "back.jpeg"
+RATION_FRONT_TEMPLATE = RATION_TEMPLATE_DIR / "front.jpeg"
+RATION_BACK_TEMPLATE = RATION_TEMPLATE_DIR / "back.jpeg"
 
 BASE_W = 1280
 BASE_H = 866

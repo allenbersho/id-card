@@ -51,6 +51,8 @@ from app.models import FarmerRecord, LandDetail
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = PROJECT_ROOT / "template"
+AGRI_TEMPLATE_DIR = TEMPLATE_DIR / "agricuture"
+RATION_TEMPLATE_DIR = TEMPLATE_DIR / "ration"
 ASSETS_DIR = PROJECT_ROOT / "assets"
 
 LAND_COLUMNS = ["District", "Sub Dist", "Village", "Khata", "Khasra", "Area"]
@@ -552,28 +554,30 @@ class MainWindow(QMainWindow):
         cards_row.setSpacing(28)
         cards_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        # Agri Card image: assets/agri_card.* or fallback to template/front.jpeg
+        # Agri Card image: assets/agri_card.* or template/agricuture/front.jpeg
         agri_asset = _find_asset_image("agri_card")
         if agri_asset:
             agri_pm = QPixmap(str(agri_asset))
-        elif (TEMPLATE_DIR / "front.jpeg").exists():
-            agri_pm = QPixmap(str(TEMPLATE_DIR / "front.jpeg"))
+        elif (AGRI_TEMPLATE_DIR / "front.jpeg").exists():
+            agri_pm = QPixmap(str(AGRI_TEMPLATE_DIR / "front.jpeg"))
         else:
             agri_pm = _make_placeholder_pixmap(
                 "Agri Card",
-                "Place assets/agri_card.png here to customize this card image.",
+                "Place template/agricuture/front.jpeg here.",
                 "#EEF6F0",
                 "#084C2E",
             )
 
-        # Ration Card image: assets/ration_card.* or clean placeholder
+        # Ration Card image: assets/ration_card.* or template/ration/front.jpeg
         ration_asset = _find_asset_image("ration_card")
         if ration_asset:
             ration_pm = QPixmap(str(ration_asset))
+        elif (RATION_TEMPLATE_DIR / "front.jpeg").exists():
+            ration_pm = QPixmap(str(RATION_TEMPLATE_DIR / "front.jpeg"))
         else:
             ration_pm = _make_placeholder_pixmap(
                 "Ration Card",
-                "Place assets/ration_card.png here\n(Coming in a future update)",
+                "Place template/ration/front.jpeg here\n(Coming in a future update)",
                 "#F5F6F8",
                 "#5A6B78",
             )
@@ -604,7 +608,7 @@ class MainWindow(QMainWindow):
         root_layout.addLayout(cards_row)
         root_layout.addStretch()
 
-        hint = QLabel("Tip: Add custom images to assets/agri_card.png and assets/ration_card.png anytime.")
+        hint = QLabel("Templates loaded from template/agricuture/ and template/ration/.")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setStyleSheet("color: #6B8275; font-size: 11px;")
         root_layout.addWidget(hint)
@@ -1117,8 +1121,8 @@ class MainWindow(QMainWindow):
             )
 
     def _load_template_previews(self) -> None:
-        front_path = TEMPLATE_DIR / "front.jpeg"
-        back_path = TEMPLATE_DIR / "back.jpeg"
+        front_path = AGRI_TEMPLATE_DIR / "front.jpeg"
+        back_path = AGRI_TEMPLATE_DIR / "back.jpeg"
         front_pm = QPixmap(str(front_path)) if front_path.exists() else None
         back_pm = QPixmap(str(back_path)) if back_path.exists() else None
         self._set_preview_pixmaps(front_pm, back_pm)
