@@ -80,13 +80,68 @@ QLabel#HeaderSubtitle {
     font-size: 12px;
     background: transparent;
 }
-QLabel#BadgeOffline {
-    background-color: #126942;
-    color: #FFD600;
-    font-size: 11px;
+QWidget#HomePage {
+    background-color: #F4F5F7;
+    color: #1F2328;
+}
+QWidget#HomeHeaderBanner {
+    background-color: #24292F;
+    border-radius: 8px;
+}
+QLabel#HomeHeaderTitle {
+    color: #FFFFFF;
+    font-size: 20px;
+    font-weight: 700;
+    background: transparent;
+}
+QLabel#HomeHeaderSubtitle {
+    color: #D0D7DE;
+    font-size: 12px;
+    background: transparent;
+}
+QFrame#HomeSelectCard {
+    background-color: #FFFFFF;
+    border: 2px solid #D0D7DE;
+    border-radius: 14px;
+}
+QFrame#HomeSelectCard:hover {
+    border: 2px solid #24292F;
+    background-color: #FAFBFC;
+}
+QFrame#HomeSelectCardDisabled {
+    background-color: #F6F8FA;
+    border: 2px solid #D8DEE4;
+    border-radius: 14px;
+}
+QLabel#HomeCardTitle {
+    color: #1F2328;
+    font-size: 19px;
+    font-weight: 700;
+    background: transparent;
+}
+QLabel#HomeCardDesc {
+    color: #57606A;
+    font-size: 12px;
+    background: transparent;
+}
+QPushButton#HomeActionBtn {
+    background-color: #24292F;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 6px;
+    padding: 9px 14px;
     font-weight: 600;
-    padding: 5px 10px;
-    border-radius: 12px;
+}
+QPushButton#HomeActionBtn:hover {
+    background-color: #3A424A;
+}
+QPushButton#HomeDisabledBtn {
+    background-color: #EAEEF2;
+    color: #6E7781;
+    border: 1px solid #D0D7DE;
+    border-radius: 6px;
+    padding: 9px 14px;
+    font-weight: 600;
 }
 QPushButton#NavButton {
     background-color: #126942;
@@ -329,7 +384,7 @@ class SelectionCard(QFrame):
     ) -> None:
         super().__init__(parent)
         self.enabled_action = enabled_action
-        self.setObjectName("SelectCard" if enabled_action else "SelectCardDisabled")
+        self.setObjectName("HomeSelectCard" if enabled_action else "HomeSelectCardDisabled")
         self.setFixedWidth(380)
         self.setMinimumHeight(370)
         if enabled_action:
@@ -350,7 +405,7 @@ class SelectionCard(QFrame):
 
         title_row = QHBoxLayout()
         title_label = QLabel(title)
-        title_label.setObjectName("CardOptionTitle")
+        title_label.setObjectName("HomeCardTitle")
         title_row.addWidget(title_label)
         title_row.addStretch()
         if not enabled_action:
@@ -360,7 +415,7 @@ class SelectionCard(QFrame):
         layout.addLayout(title_row)
 
         desc_label = QLabel(description)
-        desc_label.setObjectName("CardOptionDesc")
+        desc_label.setObjectName("HomeCardDesc")
         desc_label.setWordWrap(True)
         layout.addWidget(desc_label)
 
@@ -368,10 +423,11 @@ class SelectionCard(QFrame):
 
         self.action_btn = QPushButton(button_text)
         if enabled_action:
+            self.action_btn.setObjectName("HomeActionBtn")
             self.action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.action_btn.clicked.connect(self.clicked.emit)
         else:
-            self.action_btn.setObjectName("SecondaryButton")
+            self.action_btn.setObjectName("HomeDisabledBtn")
             self.action_btn.setEnabled(False)
         layout.addWidget(self.action_btn)
 
@@ -512,41 +568,38 @@ class MainWindow(QMainWindow):
 
     def _build_home_page(self) -> QWidget:
         page = QWidget()
+        page.setObjectName("HomePage")
         root_layout = QVBoxLayout(page)
         root_layout.setContentsMargins(24, 24, 24, 18)
         root_layout.setSpacing(20)
 
-        # Header banner
+        # Neutral Header banner
         header = QWidget()
-        header.setObjectName("HeaderBanner")
+        header.setObjectName("HomeHeaderBanner")
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(22, 16, 22, 16)
 
         title_box = QVBoxLayout()
         title_box.setSpacing(3)
         title = QLabel("ID Card Generator")
-        title.setObjectName("HeaderTitle")
-        subtitle = QLabel("Offline desktop software — Select the ID card you want to generate")
-        subtitle.setObjectName("HeaderSubtitle")
+        title.setObjectName("HomeHeaderTitle")
+        subtitle = QLabel("Select the ID card you want to generate")
+        subtitle.setObjectName("HomeHeaderSubtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
 
-        offline_badge = QLabel("OFFLINE MODE")
-        offline_badge.setObjectName("BadgeOffline")
-
         header_layout.addLayout(title_box, stretch=1)
-        header_layout.addWidget(offline_badge, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         root_layout.addWidget(header)
 
         # Prompt heading
         prompt = QLabel("Choose Card Type")
         prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        prompt.setStyleSheet("font-size: 22px; font-weight: 700; color: #084C2E; margin-top: 8px;")
+        prompt.setStyleSheet("font-size: 22px; font-weight: 700; color: #1F2328; margin-top: 8px; background: transparent;")
         root_layout.addWidget(prompt)
 
         prompt_sub = QLabel("Select an option below to launch the document extraction and card generation tool.")
         prompt_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        prompt_sub.setStyleSheet("font-size: 13px; color: #4A6657;")
+        prompt_sub.setStyleSheet("font-size: 13px; color: #57606A; background: transparent;")
         root_layout.addWidget(prompt_sub)
 
         # Side-by-side option cards
@@ -610,7 +663,7 @@ class MainWindow(QMainWindow):
 
         hint = QLabel("Templates loaded from template/agricuture/ and template/ration/.")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setStyleSheet("color: #6B8275; font-size: 11px;")
+        hint.setStyleSheet("color: #6E7781; font-size: 11px; background: transparent;")
         root_layout.addWidget(hint)
         return page
 
@@ -650,16 +703,12 @@ class MainWindow(QMainWindow):
         title_box.setSpacing(2)
         title = QLabel("Farmer ID Card Generator")
         title.setObjectName("HeaderTitle")
-        subtitle = QLabel("Extract Farmer Registration PDFs, verify/edit details, and generate ID cards offline")
+        subtitle = QLabel("Extract Farmer Registration PDFs, verify/edit details, and generate ID cards")
         subtitle.setObjectName("HeaderSubtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
 
-        offline_badge = QLabel("OFFLINE MODE")
-        offline_badge.setObjectName("BadgeOffline")
-
         header_layout.addLayout(title_box, stretch=1)
-        header_layout.addWidget(offline_badge, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         root_layout.addWidget(header)
 
         # Main split area
