@@ -4,30 +4,44 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QPixmap
+from PySide6.QtCore import QPropertyAnimation, QEasingCurve, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage, QPixmap
 from PySide6.QtWidgets import (
+    QComboBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QStatusBar,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from app.card_generator import export_cards_as_pdf, generate_id_cards
+from app.extractor import extract_farmer_record, validate_record
+from app.models import FarmerRecord, LandDetail
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = PROJECT_ROOT / "template"
+
+LAND_COLUMNS = ["District", "Sub Dist", "Village", "Khata", "Khasra", "Area"]
+SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
 STYLESHEET = """
 QMainWindow, QWidget {
@@ -59,6 +73,55 @@ QLabel#BadgeOffline {
     padding: 5px 10px;
     border-radius: 12px;
 }
+QFrame#ProgressCard {
+    background-color: #EAF5EE;
+    border: 1px solid #9ECBAE;
+    border-radius: 8px;
+}
+QLabel#ProgressTitle {
+    color: #084C2E;
+    font-size: 13px;
+    font-weight: 700;
+    background: transparent;
+}
+QLabel#ProgressStep {
+    color: #2E5A40;
+    font-size: 12px;
+    background: transparent;
+}
+QProgressBar#ExtractProgress {
+    background-color: #D6E7DC;
+    border: none;
+    border-radius: 6px;
+    height: 12px;
+    text-align: center;
+    color: #084C2E;
+    font-size: 10px;
+    font-weight: 700;
+}
+QProgressBar#ExtractProgress::chunk {
+    background-color: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #084C2E, stop: 0.7 #16804E, stop: 1 #F2C900
+    );
+    border-radius: 6px;
+}
+QLabel#WarningBox {
+    background-color: #FFF8E1;
+    color: #7A4F01;
+    border: 1px solid #F2C94C;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+}
+QLabel#OkBox {
+    background-color: #E8F5E9;
+    color: #1B5E20;
+    border: 1px solid #A5D6A7;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+}
 QFrame#DropZone, QWidget#DropZone {
     background-color: #FFFFFF;
     border: 2px dashed #2E7D52;
@@ -83,7 +146,7 @@ QPushButton {
     color: #FFFFFF;
     border: none;
     border-radius: 6px;
-    padding: 8px 16px;
+    padding: 8px 14px;
     font-weight: 600;
 }
 QPushButton:hover {
@@ -101,15 +164,22 @@ QPushButton#SecondaryButton {
 QPushButton#SecondaryButton:hover {
     background-color: #D3E7DC;
 }
-QLineEdit, QTextEdit, QListWidget {
+QLineEdit, QTextEdit, QListWidget, QComboBox, QTableWidget {
     background-color: #FAFDFB;
     border: 1px solid #C2D6CA;
     border-radius: 6px;
-    padding: 6px;
+    padding: 5px;
     color: #163020;
 }
-QLineEdit:focus, QTextEdit:focus {
+QLineEdit:focus, QTextEdit:focus, QComboBox:focus {
     border: 1px solid #084C2E;
+}
+QHeaderView::section {
+    background-color: #E3EFE8;
+    color: #084C2E;
+    font-weight: 600;
+    padding: 5px;
+    border: 1px solid #C9DDD1;
 }
 QTabWidget::pane {
     border: 1px solid #C9DDD1;
@@ -136,12 +206,38 @@ QStatusBar {
 """
 
 
+def _pil_to_qpixmap(pil_img) -> QPixmap:
+    """Convert a Pillow RGB Image into a QPixmap."""
+    rgb = pil_img.convert("RGB")
+    data = rgb.tobytes("raw", "RGB")
+    qimg = QImage(data, rgb.width, rgb.height, rgb.width * 3, QImage.Format.Format_RGB888)
+    return QPixmap.fromImage(qimg.copy())
+
+
 def _format_size(size_bytes: int) -> str:
     if size_bytes < 1024:
         return f"{size_bytes} B"
     if size_bytes < 1024 * 1024:
         return f"{size_bytes / 1024:.1f} KB"
     return f"{size_bytes / (1024 * 1024):.2f} MB"
+
+
+class ExtractionWorker(QThread):
+    """Background worker so PDF reading and offline OCR never freeze the UI."""
+
+    progress = Signal(int, str)
+    finished_record = Signal(object, object)  # (Path, FarmerRecord)
+
+    def __init__(self, pdf_path: Path, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.pdf_path = pdf_path
+
+    def run(self) -> None:
+        record = extract_farmer_record(
+            self.pdf_path,
+            progress_callback=lambda pct, msg: self.progress.emit(pct, msg),
+        )
+        self.finished_record.emit(self.pdf_path, record)
 
 
 class PdfDropZone(QWidget):
@@ -154,19 +250,19 @@ class PdfDropZone(QWidget):
         super().__init__(parent)
         self.setObjectName("DropZone")
         self.setAcceptDrops(True)
-        self.setMinimumHeight(140)
+        self.setMinimumHeight(130)
 
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(8)
+        layout.setSpacing(6)
 
         title = QLabel("Upload Farmer Registration PDF")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet(
-            "font-size: 16px; font-weight: 700; color: #084C2E; background: transparent; border: none;"
+            "font-size: 15px; font-weight: 700; color: #084C2E; background: transparent; border: none;"
         )
 
-        subtitle = QLabel("Drag & drop one or more PDF files here, or click the button below")
+        subtitle = QLabel("Drag & drop PDF file(s) here, or click below")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         subtitle.setStyleSheet("color: #4A6657; background: transparent; border: none;")
 
@@ -199,16 +295,32 @@ class PdfDropZone(QWidget):
 
 
 class MainWindow(QMainWindow):
-    """Primary desktop interface for uploading PDFs and previewing the workflow."""
+    """Primary desktop interface for uploading PDFs, extracting data, and manual editing."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Farmer ID Card Generator")
-        self.resize(1080, 700)
-        self.setMinimumSize(860, 580)
+        self.resize(1180, 760)
+        self.setMinimumSize(940, 620)
         self.setStyleSheet(STYLESHEET)
 
         self.uploaded_files: list[Path] = []
+        self.records: dict[Path, FarmerRecord] = {}
+        self._generated_front = None
+        self._generated_back = None
+        self._loading_form = False
+        self._worker: ExtractionWorker | None = None
+        self._spinner_idx = 0
+        self._current_step_text = "Preparing..."
+
+        self._spinner_timer = QTimer(self)
+        self._spinner_timer.setInterval(90)
+        self._spinner_timer.timeout.connect(self._tick_spinner)
+
+        self._hide_progress_timer = QTimer(self)
+        self._hide_progress_timer.setSingleShot(True)
+        self._hide_progress_timer.timeout.connect(lambda: self.progress_card.hide())
+
         self._build_ui()
         self._load_template_previews()
 
@@ -216,19 +328,19 @@ class MainWindow(QMainWindow):
         central = QWidget()
         root_layout = QVBoxLayout(central)
         root_layout.setContentsMargins(16, 16, 16, 12)
-        root_layout.setSpacing(14)
+        root_layout.setSpacing(12)
 
         # Header banner
         header = QWidget()
         header.setObjectName("HeaderBanner")
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(20, 14, 20, 14)
+        header_layout.setContentsMargins(20, 12, 20, 12)
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
         title = QLabel("Farmer ID Card Generator")
         title.setObjectName("HeaderTitle")
-        subtitle = QLabel("Offline desktop tool to extract Farmer Registration PDFs and generate ID cards")
+        subtitle = QLabel("Extract Farmer Registration PDFs, verify/edit details, and generate ID cards offline")
         subtitle.setObjectName("HeaderSubtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -267,9 +379,9 @@ class MainWindow(QMainWindow):
         self.clear_button.clicked.connect(self.clear_files)
         self.clear_button.setEnabled(False)
 
-        self.extract_button = QPushButton("Extract Details (Next Step)")
+        self.extract_button = QPushButton("Extract Details")
         self.extract_button.setEnabled(False)
-        self.extract_button.clicked.connect(self._on_extract_clicked)
+        self.extract_button.clicked.connect(self.extract_selected_pdf)
 
         queue_buttons.addWidget(self.clear_button)
         queue_buttons.addWidget(self.extract_button, stretch=1)
@@ -278,111 +390,421 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(queue_group, stretch=1)
         splitter.addWidget(left_panel)
 
-        # Right panel: Details form & template preview
+        # Right panel: Animated progress banner + Tabs
         right_panel = QWidget()
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(8, 0, 0, 0)
+        right_layout.setSpacing(8)
+
+        # Interactive extraction animation card
+        self.progress_card = QFrame()
+        self.progress_card.setObjectName("ProgressCard")
+        progress_layout = QVBoxLayout(self.progress_card)
+        progress_layout.setContentsMargins(14, 10, 14, 10)
+        progress_layout.setSpacing(6)
+
+        top_row = QHBoxLayout()
+        self.progress_title = QLabel("Extracting Farmer Details...")
+        self.progress_title.setObjectName("ProgressTitle")
+        self.progress_percent_label = QLabel("0%")
+        self.progress_percent_label.setStyleSheet("color: #084C2E; font-weight: 700; background: transparent;")
+        top_row.addWidget(self.progress_title, stretch=1)
+        top_row.addWidget(self.progress_percent_label)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setObjectName("ExtractProgress")
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(False)
+
+        self.progress_anim = QPropertyAnimation(self.progress_bar, b"value", self)
+        self.progress_anim.setDuration(260)
+        self.progress_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self.progress_step_label = QLabel("Preparing...")
+        self.progress_step_label.setObjectName("ProgressStep")
+
+        # Stage indicator chips
+        steps_row = QHBoxLayout()
+        steps_row.setSpacing(8)
+        self._step_chips: list[QLabel] = []
+        for label_text in ("1. Read PDF", "2. OCR / Text", "3. Parse Fields", "4. Validate"):
+            chip = QLabel(label_text)
+            chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            chip.setStyleSheet(self._chip_style("pending"))
+            self._step_chips.append(chip)
+            steps_row.addWidget(chip)
+
+        progress_layout.addLayout(top_row)
+        progress_layout.addWidget(self.progress_bar)
+        progress_layout.addWidget(self.progress_step_label)
+        progress_layout.addLayout(steps_row)
+        self.progress_card.hide()
+        right_layout.addWidget(self.progress_card)
 
         self.tabs = QTabWidget()
-
-        # Tab 1: Farmer details (verification / manual entry placeholder)
-        details_tab = QWidget()
-        details_layout = QVBoxLayout(details_tab)
-        details_layout.setContentsMargins(12, 12, 12, 12)
-
-        self.selected_file_label = QLabel("No PDF selected yet. Upload a PDF to begin.")
-        self.selected_file_label.setStyleSheet("color: #4A6657; font-style: italic;")
-        self.selected_file_label.setWordWrap(True)
-        details_layout.addWidget(self.selected_file_label)
-
-        form_group = QGroupBox("Farmer Details (Verification / Manual Entry)")
-        form_layout = QFormLayout(form_group)
-        form_layout.setSpacing(10)
-
-        self.name_input = QLineEdit()
-        self.name_input.setPlaceholderText("Auto-extracted or enter manually")
-        self.gender_input = QLineEdit()
-        self.gender_input.setPlaceholderText("Male / Female / Other")
-        self.dob_input = QLineEdit()
-        self.dob_input.setPlaceholderText("DD/MM/YYYY")
-        self.mobile_input = QLineEdit()
-        self.mobile_input.setPlaceholderText("10-digit mobile number")
-        self.farmer_id_input = QLineEdit()
-        self.farmer_id_input.setPlaceholderText("Farmer ID")
-        self.aadhaar_input = QLineEdit()
-        self.aadhaar_input.setPlaceholderText("Optional / Masked Aadhaar")
-        self.address_input = QTextEdit()
-        self.address_input.setPlaceholderText("Address details (for back side of ID card)")
-        self.address_input.setFixedHeight(76)
-
-        form_layout.addRow("Name:", self.name_input)
-        form_layout.addRow("Gender:", self.gender_input)
-        form_layout.addRow("Date of Birth:", self.dob_input)
-        form_layout.addRow("Mobile:", self.mobile_input)
-        form_layout.addRow("Farmer ID:", self.farmer_id_input)
-        form_layout.addRow("Aadhaar:", self.aadhaar_input)
-        form_layout.addRow("Address:", self.address_input)
-
-        details_layout.addWidget(form_group)
-
-        export_row = QHBoxLayout()
-        self.generate_button = QPushButton("Generate ID Card (Coming Soon)")
-        self.generate_button.setEnabled(False)
-        export_row.addStretch()
-        export_row.addWidget(self.generate_button)
-        details_layout.addLayout(export_row)
-        details_layout.addStretch()
-
-        # Tab 2: Template Preview
-        preview_tab = QWidget()
-        preview_layout = QVBoxLayout(preview_tab)
-        preview_layout.setContentsMargins(12, 12, 12, 12)
-        preview_layout.setSpacing(10)
-
-        front_label_title = QLabel("Template — Front")
-        front_label_title.setStyleSheet("font-weight: 700; color: #084C2E;")
-        self.front_preview = QLabel("front.jpeg not found in template/")
-        self.front_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        back_label_title = QLabel("Template — Back")
-        back_label_title.setStyleSheet("font-weight: 700; color: #084C2E;")
-        self.back_preview = QLabel("back.jpeg not found in template/")
-        self.back_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        preview_layout.addWidget(front_label_title)
-        preview_layout.addWidget(self.front_preview, stretch=1)
-        preview_layout.addWidget(back_label_title)
-        preview_layout.addWidget(self.back_preview, stretch=1)
-
-        self.tabs.addTab(details_tab, "Farmer Details")
-        self.tabs.addTab(preview_tab, "ID Card Template")
-        right_layout.addWidget(self.tabs)
+        self.tabs.addTab(self._build_details_tab(), "Farmer Details (Editable)")
+        self.tabs.addTab(self._build_preview_tab(), "Generated ID Card")
+        self.tabs.addTab(self._build_raw_text_tab(), "Raw Extracted Text")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        right_layout.addWidget(self.tabs, stretch=1)
 
         splitter.addWidget(right_panel)
         splitter.setStretchFactor(0, 2)
-        splitter.setStretchFactor(1, 3)
+        splitter.setStretchFactor(1, 4)
         root_layout.addWidget(splitter, stretch=1)
 
         self.setCentralWidget(central)
 
         status_bar = QStatusBar()
         self.setStatusBar(status_bar)
-        status_bar.showMessage("Ready — Please upload a Farmer Registration PDF to get started.")
+        status_bar.showMessage("Ready — Upload a Farmer Registration PDF to extract details.")
+
+    @staticmethod
+    def _chip_style(state: str) -> str:
+        if state == "done":
+            return (
+                "background-color: #084C2E; color: #FFFFFF; border-radius: 10px; "
+                "padding: 3px 8px; font-size: 11px; font-weight: 600;"
+            )
+        if state == "active":
+            return (
+                "background-color: #F2C900; color: #084C2E; border-radius: 10px; "
+                "padding: 3px 8px; font-size: 11px; font-weight: 700;"
+            )
+        return (
+            "background-color: #DCE9E1; color: #4A6657; border-radius: 10px; "
+            "padding: 3px 8px; font-size: 11px;"
+        )
+
+    def _update_step_chips(self, percent: int) -> None:
+        if percent >= 100:
+            states = ["done", "done", "done", "done"]
+        elif percent >= 88:
+            states = ["done", "done", "done", "active"]
+        elif percent >= 75:
+            states = ["done", "done", "active", "pending"]
+        elif percent >= 28:
+            states = ["done", "active", "pending", "pending"]
+        else:
+            states = ["active", "pending", "pending", "pending"]
+        for chip, st in zip(self._step_chips, states):
+            chip.setStyleSheet(self._chip_style(st))
+
+    def _tick_spinner(self) -> None:
+        self._spinner_idx = (self._spinner_idx + 1) % len(SPINNER_FRAMES)
+        frame = SPINNER_FRAMES[self._spinner_idx]
+        self.progress_title.setText(f"{frame}  Extracting Farmer Details...")
+        self.extract_button.setText(f"{frame} Extracting...")
+
+    def _animate_progress_to(self, target: int) -> None:
+        target = max(0, min(100, target))
+        self.progress_anim.stop()
+        self.progress_anim.setStartValue(self.progress_bar.value())
+        self.progress_anim.setEndValue(target)
+        self.progress_anim.start()
+        self.progress_percent_label.setText(f"{target}%")
+        self._update_step_chips(target)
+
+    def _build_details_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { border: none; background-color: #FFFFFF; }")
+
+        container = QWidget()
+        container.setStyleSheet("background-color: #FFFFFF;")
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        self.selected_file_label = QLabel("No PDF selected yet. Upload a PDF to begin.")
+        self.selected_file_label.setStyleSheet("color: #4A6657; font-style: italic;")
+        self.selected_file_label.setWordWrap(True)
+        layout.addWidget(self.selected_file_label)
+
+        self.validation_banner = QLabel("")
+        self.validation_banner.setWordWrap(True)
+        self.validation_banner.hide()
+        layout.addWidget(self.validation_banner)
+
+        # Front side fields
+        front_group = QGroupBox("Front Card Details")
+        form_layout = QFormLayout(front_group)
+        form_layout.setSpacing(9)
+
+        self.name_input = QLineEdit()
+        self.name_input.setPlaceholderText("Farmer full name (பெயர்)")
+
+        self.gender_input = QComboBox()
+        self.gender_input.setEditable(True)
+        self.gender_input.addItems(["", "Male", "Female", "Other"])
+        self.gender_input.setCurrentText("")
+
+        self.dob_input = QLineEdit()
+        self.dob_input.setPlaceholderText("DD/MM/YYYY")
+
+        self.mobile_input = QLineEdit()
+        self.mobile_input.setPlaceholderText("10-digit mobile number")
+
+        self.aadhaar_input = QLineEdit()
+        self.aadhaar_input.setPlaceholderText("XXXX XXXX 1234 or 12-digit Aadhaar")
+
+        self.farmer_id_input = QLineEdit()
+        self.farmer_id_input.setPlaceholderText("Farmer ID (shown on bottom banner)")
+
+        form_layout.addRow("Name (பெயர்):", self.name_input)
+        form_layout.addRow("Gender:", self.gender_input)
+        form_layout.addRow("Date of Birth:", self.dob_input)
+        form_layout.addRow("Mobile:", self.mobile_input)
+        form_layout.addRow("Aadhaar:", self.aadhaar_input)
+        form_layout.addRow("Farmer ID:", self.farmer_id_input)
+        layout.addWidget(front_group)
+
+        # Back side fields: Address
+        back_group = QGroupBox("Back Card Details — Address")
+        back_layout = QVBoxLayout(back_group)
+        self.address_input = QTextEdit()
+        self.address_input.setPlaceholderText("Full residential/farm address")
+        self.address_input.setFixedHeight(74)
+        back_layout.addWidget(self.address_input)
+        layout.addWidget(back_group)
+
+        # Back side fields: Land Details Table
+        land_group = QGroupBox("Back Card Details — Land Details")
+        land_layout = QVBoxLayout(land_group)
+
+        self.land_table = QTableWidget(0, len(LAND_COLUMNS))
+        self.land_table.setHorizontalHeaderLabels(LAND_COLUMNS)
+        self.land_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.land_table.setMinimumHeight(140)
+        land_layout.addWidget(self.land_table)
+
+        land_btns = QHBoxLayout()
+        self.add_row_btn = QPushButton("+ Add Land Row")
+        self.add_row_btn.setObjectName("SecondaryButton")
+        self.add_row_btn.clicked.connect(self._add_land_row)
+
+        self.remove_row_btn = QPushButton("Remove Selected Row")
+        self.remove_row_btn.setObjectName("SecondaryButton")
+        self.remove_row_btn.clicked.connect(self._remove_selected_land_row)
+
+        land_btns.addWidget(self.add_row_btn)
+        land_btns.addWidget(self.remove_row_btn)
+        land_btns.addStretch()
+        land_layout.addLayout(land_btns)
+        layout.addWidget(land_group)
+
+        # Action row
+        action_row = QHBoxLayout()
+        self.reextract_btn = QPushButton("Re-extract from PDF")
+        self.reextract_btn.setObjectName("SecondaryButton")
+        self.reextract_btn.setEnabled(False)
+        self.reextract_btn.clicked.connect(self.extract_selected_pdf)
+
+        self.generate_button = QPushButton("Generate & View ID Card")
+        self.generate_button.setEnabled(False)
+        self.generate_button.clicked.connect(self.generate_and_show_card)
+
+        action_row.addWidget(self.reextract_btn)
+        action_row.addStretch()
+        action_row.addWidget(self.generate_button)
+        layout.addLayout(action_row)
+        layout.addStretch()
+
+        # Connect auto-save listeners so edits persist per PDF
+        for widget in (
+            self.name_input,
+            self.dob_input,
+            self.mobile_input,
+            self.aadhaar_input,
+            self.farmer_id_input,
+        ):
+            widget.textChanged.connect(self._sync_form_to_record)
+        self.gender_input.currentTextChanged.connect(self._sync_form_to_record)
+        self.address_input.textChanged.connect(self._sync_form_to_record)
+        self.land_table.cellChanged.connect(self._sync_form_to_record)
+
+        scroll.setWidget(container)
+        return scroll
+
+    def _build_raw_text_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        hint = QLabel(
+            "This shows the raw text extracted from the PDF (via direct text or offline OCR). "
+            "If any field was missed or misread, check it here and correct it in the Farmer Details tab."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #4A6657;")
+        layout.addWidget(hint)
+
+        self.raw_text_view = QTextEdit()
+        self.raw_text_view.setReadOnly(True)
+        self.raw_text_view.setPlaceholderText("Raw extracted text will appear here after extraction.")
+        layout.addWidget(self.raw_text_view, stretch=1)
+        return tab
+
+    def _build_preview_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { border: none; background-color: #FFFFFF; }")
+
+        tab = QWidget()
+        tab.setStyleSheet("background-color: #FFFFFF;")
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        # Export actions row
+        export_bar = QHBoxLayout()
+        self.preview_info_label = QLabel("Showing base template. Upload a PDF or click 'Generate & View ID Card'.")
+        self.preview_info_label.setStyleSheet("color: #4A6657; font-size: 12px;")
+        self.save_front_btn = QPushButton("Save Front PNG")
+        self.save_front_btn.setObjectName("SecondaryButton")
+        self.save_front_btn.setEnabled(False)
+        self.save_front_btn.clicked.connect(lambda: self._export_card_png("front"))
+
+        self.save_back_btn = QPushButton("Save Back PNG")
+        self.save_back_btn.setObjectName("SecondaryButton")
+        self.save_back_btn.setEnabled(False)
+        self.save_back_btn.clicked.connect(lambda: self._export_card_png("back"))
+
+        self.save_pdf_btn = QPushButton("Export Print PDF")
+        self.save_pdf_btn.setEnabled(False)
+        self.save_pdf_btn.clicked.connect(self._export_cards_pdf)
+
+        export_bar.addWidget(self.preview_info_label, stretch=1)
+        export_bar.addWidget(self.save_front_btn)
+        export_bar.addWidget(self.save_back_btn)
+        export_bar.addWidget(self.save_pdf_btn)
+        layout.addLayout(export_bar)
+
+        front_title = QLabel("ID Card — Front")
+        front_title.setStyleSheet("font-weight: 700; color: #084C2E; font-size: 14px;")
+        self.front_preview = QLabel("front.jpeg not found in template/")
+        self.front_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.front_preview.setStyleSheet("border: 1px solid #C9DDD1; border-radius: 6px; padding: 4px; background: #FAFDFB;")
+
+        back_title = QLabel("ID Card — Back")
+        back_title.setStyleSheet("font-weight: 700; color: #084C2E; font-size: 14px;")
+        self.back_preview = QLabel("back.jpeg not found in template/")
+        self.back_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.back_preview.setStyleSheet("border: 1px solid #C9DDD1; border-radius: 6px; padding: 4px; background: #FAFDFB;")
+
+        layout.addWidget(front_title)
+        layout.addWidget(self.front_preview)
+        layout.addWidget(back_title)
+        layout.addWidget(self.back_preview)
+        layout.addStretch()
+
+        scroll.setWidget(tab)
+        return scroll
+
+    def _set_preview_pixmaps(self, front_pixmap: QPixmap | None, back_pixmap: QPixmap | None) -> None:
+        if front_pixmap and not front_pixmap.isNull():
+            self.front_preview.setPixmap(
+                front_pixmap.scaled(680, 460, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+        if back_pixmap and not back_pixmap.isNull():
+            self.back_preview.setPixmap(
+                back_pixmap.scaled(680, 460, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
 
     def _load_template_previews(self) -> None:
         front_path = TEMPLATE_DIR / "front.jpeg"
         back_path = TEMPLATE_DIR / "back.jpeg"
+        front_pm = QPixmap(str(front_path)) if front_path.exists() else None
+        back_pm = QPixmap(str(back_path)) if back_path.exists() else None
+        self._set_preview_pixmaps(front_pm, back_pm)
 
-        if front_path.exists():
-            pixmap = QPixmap(str(front_path))
-            self.front_preview.setPixmap(
-                pixmap.scaled(420, 240, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            )
-        if back_path.exists():
-            pixmap = QPixmap(str(back_path))
-            self.back_preview.setPixmap(
-                pixmap.scaled(420, 240, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            )
+    def _on_tab_changed(self, index: int) -> None:
+        # Refresh generated card preview whenever user switches to the "Generated ID Card" tab
+        if index == 1 and self._current_pdf() is not None:
+            self._render_current_card(switch_tab=False)
+
+    def _render_current_card(self, switch_tab: bool = True) -> None:
+        path = self._current_pdf()
+        if path is None:
+            return
+        record = self.records.get(path)
+        if record is None:
+            record = FarmerRecord(source_pdf=str(path))
+            self.records[path] = record
+
+        self._sync_form_to_record()
+        front_img, back_img = generate_id_cards(record)
+        self._generated_front = front_img
+        self._generated_back = back_img
+
+        self._set_preview_pixmaps(_pil_to_qpixmap(front_img), _pil_to_qpixmap(back_img))
+        self.save_front_btn.setEnabled(True)
+        self.save_back_btn.setEnabled(True)
+        self.save_pdf_btn.setEnabled(True)
+        label_name = record.name or path.name
+        self.preview_info_label.setText(f"Live preview generated for: {label_name}")
+        if switch_tab:
+            self.tabs.setCurrentIndex(1)
+
+    def generate_and_show_card(self) -> None:
+        self._render_current_card(switch_tab=True)
+        self.statusBar().showMessage("ID card generated from current form details. You can edit and regenerate anytime.")
+
+    def _export_card_png(self, side: str) -> None:
+        img = self._generated_front if side == "front" else self._generated_back
+        if img is None:
+            self._render_current_card(switch_tab=False)
+            img = self._generated_front if side == "front" else self._generated_back
+        if img is None:
+            return
+        path = self._current_pdf()
+        rec = self.records.get(path) if path else None
+        base = (rec.farmer_id or rec.name or "farmer_id").strip().replace(" ", "_") if rec else "farmer_id"
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            f"Save {side.title()} ID Card PNG",
+            f"{base}_{side}.png",
+            "PNG Image (*.png)",
+        )
+        if out_path:
+            img.save(out_path, "PNG")
+            self.statusBar().showMessage(f"Saved {side} card to {out_path}")
+
+    def _export_cards_pdf(self) -> None:
+        if self._generated_front is None or self._generated_back is None:
+            self._render_current_card(switch_tab=False)
+        if self._generated_front is None or self._generated_back is None:
+            return
+        path = self._current_pdf()
+        rec = self.records.get(path) if path else None
+        base = (rec.farmer_id or rec.name or "farmer_id").strip().replace(" ", "_") if rec else "farmer_id"
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Print-Ready PDF",
+            f"{base}_id_card.pdf",
+            "PDF File (*.pdf)",
+        )
+        if out_path:
+            export_cards_as_pdf(self._generated_front, self._generated_back, out_path)
+            QMessageBox.information(self, "PDF Exported", f"Print-ready ID card PDF saved to:\n\n{out_path}")
+            self.statusBar().showMessage(f"Exported print-ready PDF to {out_path}")
+
+    def _current_pdf(self) -> Path | None:
+        row = self.file_list.currentRow()
+        if 0 <= row < len(self.uploaded_files):
+            return self.uploaded_files[row]
+        return None
+
+    def _format_list_label(self, path: Path) -> str:
+        size_text = _format_size(path.stat().st_size) if path.exists() else "missing"
+        record = self.records.get(path)
+        if record and record.extracted:
+            tag = "OCR" if record.extraction_method == "ocr" else "Extracted"
+        else:
+            tag = "Pending"
+        return f"[{tag}] {path.name}  ({size_text})"
 
     def open_pdf_dialog(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
@@ -404,8 +826,7 @@ class MainWindow(QMainWindow):
                 continue
 
             self.uploaded_files.append(path)
-            size_text = _format_size(path.stat().st_size)
-            item = QListWidgetItem(f"{path.name}  ({size_text})")
+            item = QListWidgetItem(self._format_list_label(path))
             item.setToolTip(str(path))
             self.file_list.addItem(item)
             added += 1
@@ -414,33 +835,218 @@ class MainWindow(QMainWindow):
             self.file_list.setCurrentRow(self.file_list.count() - 1)
             self.clear_button.setEnabled(True)
             self.extract_button.setEnabled(True)
-            self.statusBar().showMessage(
-                f"Uploaded {added} PDF file(s). Total in queue: {len(self.uploaded_files)}."
-            )
+            self.reextract_btn.setEnabled(True)
+            self.extract_selected_pdf()
 
     def clear_files(self) -> None:
+        if self._worker and self._worker.isRunning():
+            return
         self.uploaded_files.clear()
+        self.records.clear()
         self.file_list.clear()
         self.clear_button.setEnabled(False)
         self.extract_button.setEnabled(False)
+        self.reextract_btn.setEnabled(False)
+        self.generate_button.setEnabled(False)
+        self.save_front_btn.setEnabled(False)
+        self.save_back_btn.setEnabled(False)
+        self.save_pdf_btn.setEnabled(False)
+        self._generated_front = None
+        self._generated_back = None
+        self.preview_info_label.setText("Showing base template. Upload a PDF or click 'Generate & View ID Card'.")
+        self._load_template_previews()
         self.selected_file_label.setText("No PDF selected yet. Upload a PDF to begin.")
+        self._load_record_into_form(FarmerRecord())
+        self.validation_banner.hide()
+        self.progress_card.hide()
         self.statusBar().showMessage("File list cleared. Upload a PDF to get started.")
 
     def _on_file_selected(self, row: int) -> None:
-        if 0 <= row < len(self.uploaded_files):
-            path = self.uploaded_files[row]
-            self.selected_file_label.setText(f"Selected PDF: {path.name}\nLocation: {path}")
-        else:
+        path = self._current_pdf()
+        if path is None:
             self.selected_file_label.setText("No PDF selected yet. Upload a PDF to begin.")
-
-    def _on_extract_clicked(self) -> None:
-        row = self.file_list.currentRow()
-        if row < 0 or row >= len(self.uploaded_files):
+            self._load_record_into_form(FarmerRecord())
+            self.validation_banner.hide()
             return
-        selected = self.uploaded_files[row]
-        QMessageBox.information(
-            self,
-            "Extraction Coming Next",
-            f"PDF uploaded successfully:\n\n{selected.name}\n\n"
-            "OCR and rule-based field extraction will be added in the next step.",
+
+        self.selected_file_label.setText(f"Selected PDF: {path.name}\nLocation: {path}")
+        record = self.records.get(path)
+        if record:
+            self._load_record_into_form(record)
+        else:
+            self._load_record_into_form(FarmerRecord(source_pdf=str(path)))
+            self.validation_banner.hide()
+
+    def _set_busy(self, busy: bool) -> None:
+        self.extract_button.setEnabled(not busy and self._current_pdf() is not None)
+        self.reextract_btn.setEnabled(not busy and self._current_pdf() is not None)
+        self.clear_button.setEnabled(not busy and bool(self.uploaded_files))
+        self.drop_zone.upload_button.setEnabled(not busy)
+        if not busy:
+            self.extract_button.setText("Extract Details")
+
+    def extract_selected_pdf(self) -> None:
+        path = self._current_pdf()
+        if path is None:
+            return
+        if self._worker and self._worker.isRunning():
+            return
+
+        self._hide_progress_timer.stop()
+        self.progress_bar.setValue(0)
+        self.progress_percent_label.setText("0%")
+        self.progress_step_label.setText(f"Starting extraction for {path.name}...")
+        self._update_step_chips(0)
+        self.progress_card.show()
+
+        self._set_busy(True)
+        self._spinner_timer.start()
+        self.statusBar().showMessage(f"Extracting details from {path.name}...")
+
+        self._worker = ExtractionWorker(path, self)
+        self._worker.progress.connect(self._on_extraction_progress)
+        self._worker.finished_record.connect(self._on_extraction_finished)
+        self._worker.start()
+
+    def _on_extraction_progress(self, percent: int, message: str) -> None:
+        self._current_step_text = message
+        self.progress_step_label.setText(message)
+        self._animate_progress_to(percent)
+        self.statusBar().showMessage(message)
+
+    def _on_extraction_finished(self, path: Path, record: FarmerRecord) -> None:
+        self._spinner_timer.stop()
+        self._animate_progress_to(100)
+        self.progress_title.setText("✓  Extraction Complete")
+        self._set_busy(False)
+
+        self.records[path] = record
+
+        # Update list item tag
+        for idx, p in enumerate(self.uploaded_files):
+            if p == path:
+                item = self.file_list.item(idx)
+                if item:
+                    item.setText(self._format_list_label(path))
+                break
+
+        if self._current_pdf() == path:
+            self._load_record_into_form(record)
+            self.generate_button.setEnabled(True)
+            # Render the populated ID card immediately so it's ready in the preview tab
+            self._render_current_card(switch_tab=False)
+            self.tabs.setCurrentIndex(0)
+
+        method_desc = {
+            "text": "direct PDF text",
+            "ocr": "offline OCR",
+            "none": "manual entry (no readable text found)",
+        }.get(record.extraction_method, "extraction")
+        self.progress_step_label.setText(
+            f"Finished reading {path.name} via {method_desc}."
         )
+        self.statusBar().showMessage(
+            f"Finished reading {path.name} via {method_desc}. Review and edit any fields."
+        )
+        self._hide_progress_timer.start(2200)
+
+    def _load_record_into_form(self, record: FarmerRecord) -> None:
+        self._loading_form = True
+        try:
+            self.name_input.setText(record.name)
+            self.gender_input.setCurrentText(record.gender)
+            self.dob_input.setText(record.dob)
+            self.mobile_input.setText(record.mobile)
+            self.aadhaar_input.setText(record.aadhaar)
+            self.farmer_id_input.setText(record.farmer_id)
+            self.address_input.setPlainText(record.address)
+            self.raw_text_view.setPlainText(record.raw_text)
+
+            self.land_table.setRowCount(0)
+            for row_data in record.land_details:
+                self._append_land_row(row_data)
+
+            self._update_validation_banner(record)
+        finally:
+            self._loading_form = False
+
+    def _append_land_row(self, detail: LandDetail | None = None) -> None:
+        row = self.land_table.rowCount()
+        self.land_table.insertRow(row)
+        values = (
+            [detail.district, detail.sub_dist, detail.village, detail.khata, detail.khasra, detail.area]
+            if detail
+            else ["", "", "", "", "", ""]
+        )
+        for col, val in enumerate(values):
+            self.land_table.setItem(row, col, QTableWidgetItem(val))
+
+    def _add_land_row(self) -> None:
+        self._append_land_row()
+        self._sync_form_to_record()
+
+    def _remove_selected_land_row(self) -> None:
+        row = self.land_table.currentRow()
+        if row >= 0:
+            self.land_table.removeRow(row)
+            self._sync_form_to_record()
+
+    def _sync_form_to_record(self, *args) -> None:
+        if self._loading_form:
+            return
+        path = self._current_pdf()
+        if path is None:
+            return
+
+        record = self.records.get(path)
+        if record is None:
+            record = FarmerRecord(source_pdf=str(path))
+            self.records[path] = record
+
+        record.name = self.name_input.text().strip()
+        record.gender = self.gender_input.currentText().strip()
+        record.dob = self.dob_input.text().strip()
+        record.mobile = self.mobile_input.text().strip()
+        record.aadhaar = self.aadhaar_input.text().strip()
+        record.farmer_id = self.farmer_id_input.text().strip()
+        record.address = self.address_input.toPlainText().strip()
+
+        rows: list[LandDetail] = []
+        for r in range(self.land_table.rowCount()):
+            def _cell(c: int) -> str:
+                it = self.land_table.item(r, c)
+                return it.text().strip() if it else ""
+
+            detail = LandDetail(
+                district=_cell(0),
+                sub_dist=_cell(1),
+                village=_cell(2),
+                khata=_cell(3),
+                khasra=_cell(4),
+                area=_cell(5),
+            )
+            if not detail.is_empty():
+                rows.append(detail)
+        record.land_details = rows
+
+        ocr_warnings = [w for w in record.warnings if "scanned" in w.lower() or "ocr" in w.lower()]
+        record.warnings = ocr_warnings + validate_record(record)
+        self._update_validation_banner(record)
+
+    def _update_validation_banner(self, record: FarmerRecord) -> None:
+        if not record.extracted and not any(
+            [record.name, record.gender, record.dob, record.mobile, record.farmer_id]
+        ):
+            self.validation_banner.hide()
+            return
+
+        if record.warnings:
+            self.validation_banner.setObjectName("WarningBox")
+            self.validation_banner.setText("Please verify/complete: " + " | ".join(record.warnings))
+        else:
+            self.validation_banner.setObjectName("OkBox")
+            self.validation_banner.setText("All required front-card fields look complete. You can still edit any field above.")
+
+        self.validation_banner.style().unpolish(self.validation_banner)
+        self.validation_banner.style().polish(self.validation_banner)
+        self.validation_banner.show()
