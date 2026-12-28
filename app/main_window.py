@@ -85,6 +85,9 @@ QWidget#HomePage {
     background-color: #F8F9FB;
     color: #101828;
 }
+QWidget#HomeBody {
+    background: transparent;
+}
 QWidget#HomeTopBar {
     background-color: #FFFFFF;
     border-bottom: 1px solid #EAECF0;
@@ -646,16 +649,17 @@ class MainWindow(QMainWindow):
 
         version_chip = QLabel("v1.0")
         version_chip.setObjectName("HomeVersionChip")
+        version_chip.setFixedHeight(26)
 
         top_layout.addWidget(brand_icon)
         top_layout.addWidget(brand_title)
         top_layout.addStretch()
-        top_layout.addWidget(version_chip)
+        top_layout.addWidget(version_chip, alignment=Qt.AlignmentFlag.AlignVCenter)
         outer_layout.addWidget(top_bar)
 
         # Centered body area
         body = QWidget()
-        body.setStyleSheet("background: transparent;")
+        body.setObjectName("HomeBody")
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(32, 24, 32, 20)
         body_layout.setSpacing(0)
