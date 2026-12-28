@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QPropertyAnimation, QEasingCurve, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage, QPixmap
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -24,7 +24,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStackedWidget,
     QStatusBar,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -39,6 +41,7 @@ from app.models import FarmerRecord, LandDetail
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = PROJECT_ROOT / "template"
+ASSETS_DIR = PROJECT_ROOT / "assets"
 
 LAND_COLUMNS = ["District", "Sub Dist", "Village", "Khata", "Khasra", "Area"]
 SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -72,6 +75,51 @@ QLabel#BadgeOffline {
     font-weight: 600;
     padding: 5px 10px;
     border-radius: 12px;
+}
+QPushButton#NavButton {
+    background-color: #126942;
+    color: #FFFFFF;
+    border: 1px solid #2B8A5E;
+    border-radius: 6px;
+    padding: 7px 14px;
+    font-weight: 600;
+}
+QPushButton#NavButton:hover {
+    background-color: #198051;
+}
+QFrame#SelectCard {
+    background-color: #FFFFFF;
+    border: 2px solid #C9DDD1;
+    border-radius: 14px;
+}
+QFrame#SelectCard:hover {
+    border: 2px solid #084C2E;
+    background-color: #F8FCF9;
+}
+QFrame#SelectCardDisabled {
+    background-color: #F8FAF8;
+    border: 2px solid #D3DDD7;
+    border-radius: 14px;
+}
+QLabel#CardOptionTitle {
+    color: #084C2E;
+    font-size: 19px;
+    font-weight: 700;
+    background: transparent;
+}
+QLabel#CardOptionDesc {
+    color: #4A6657;
+    font-size: 12px;
+    background: transparent;
+}
+QLabel#ComingSoonBadge {
+    background-color: #FFF3CD;
+    color: #856404;
+    border: 1px solid #FFEEBA;
+    border-radius: 10px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
 }
 QFrame#ProgressCard {
     background-color: #EAF5EE;
@@ -214,6 +262,109 @@ def _pil_to_qpixmap(pil_img) -> QPixmap:
     return QPixmap.fromImage(qimg.copy())
 
 
+def _find_asset_image(stem: str) -> Path | None:
+    """Look up assets/<stem>.(png|jpg|jpeg|webp) if the user added an image."""
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        candidate = ASSETS_DIR / f"{stem}{ext}"
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _make_placeholder_pixmap(title: str, subtitle: str, bg_hex: str, accent_hex: str, width: int = 340, height: int = 210) -> QPixmap:
+    """Draw a clean card preview placeholder when a custom option image is not added yet."""
+    pm = QPixmap(width, height)
+    pm.fill(QColor(bg_hex))
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    # Top header strip
+    painter.fillRect(0, 0, width, 46, QColor(accent_hex))
+
+    painter.setPen(QColor("#FFFFFF"))
+    title_font = QFont("Segoe UI", 14, QFont.Weight.Bold)
+    painter.setFont(title_font)
+    painter.drawText(16, 30, title)
+
+    painter.setPen(QColor("#365445"))
+    sub_font = QFont("Segoe UI", 10)
+    painter.setFont(sub_font)
+    painter.drawText(16, height // 2 + 4, width - 32, 60, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, subtitle)
+
+    painter.setPen(QColor(accent_hex))
+    painter.drawRoundedRect(1, 1, width - 2, height - 2, 10, 10)
+    painter.end()
+    return pm
+
+
+class SelectionCard(QFrame):
+    """Clickable option card on the Home screen."""
+
+    clicked = Signal()
+
+    def __init__(
+        self,
+        title: str,
+        description: str,
+        pixmap: QPixmap,
+        button_text: str,
+        enabled_action: bool = True,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.enabled_action = enabled_action
+        self.setObjectName("SelectCard" if enabled_action else "SelectCardDisabled")
+        self.setFixedWidth(380)
+        self.setMinimumHeight(370)
+        if enabled_action:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        img_label = QLabel()
+        img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        img_label.setFixedHeight(205)
+        img_label.setStyleSheet("background: transparent; border: none;")
+        img_label.setPixmap(
+            pixmap.scaled(340, 200, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        )
+        layout.addWidget(img_label)
+
+        title_row = QHBoxLayout()
+        title_label = QLabel(title)
+        title_label.setObjectName("CardOptionTitle")
+        title_row.addWidget(title_label)
+        title_row.addStretch()
+        if not enabled_action:
+            badge = QLabel("Coming Soon")
+            badge.setObjectName("ComingSoonBadge")
+            title_row.addWidget(badge)
+        layout.addLayout(title_row)
+
+        desc_label = QLabel(description)
+        desc_label.setObjectName("CardOptionDesc")
+        desc_label.setWordWrap(True)
+        layout.addWidget(desc_label)
+
+        layout.addStretch()
+
+        self.action_btn = QPushButton(button_text)
+        if enabled_action:
+            self.action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.action_btn.clicked.connect(self.clicked.emit)
+        else:
+            self.action_btn.setObjectName("SecondaryButton")
+            self.action_btn.setEnabled(False)
+        layout.addWidget(self.action_btn)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self.enabled_action and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
 def _format_size(size_bytes: int) -> str:
     if size_bytes < 1024:
         return f"{size_bytes} B"
@@ -324,17 +475,155 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._load_template_previews()
 
+    def _std_icon(self, sp: QStyle.StandardPixmap):
+        return self.style().standardIcon(sp)
+
     def _build_ui(self) -> None:
-        central = QWidget()
-        root_layout = QVBoxLayout(central)
-        root_layout.setContentsMargins(16, 16, 16, 12)
-        root_layout.setSpacing(12)
+        self.pages = QStackedWidget()
+        self.home_page = self._build_home_page()
+        self.agri_page = self._build_agri_page()
+
+        self.pages.addWidget(self.home_page)  # index 0
+        self.pages.addWidget(self.agri_page)  # index 1
+        self.setCentralWidget(self.pages)
+
+        status_bar = QStatusBar()
+        self.setStatusBar(status_bar)
+        status_bar.showMessage("Welcome — Please choose a card type to get started.")
+
+    def _build_home_page(self) -> QWidget:
+        page = QWidget()
+        root_layout = QVBoxLayout(page)
+        root_layout.setContentsMargins(24, 24, 24, 18)
+        root_layout.setSpacing(20)
 
         # Header banner
         header = QWidget()
         header.setObjectName("HeaderBanner")
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(20, 12, 20, 12)
+        header_layout.setContentsMargins(22, 16, 22, 16)
+
+        title_box = QVBoxLayout()
+        title_box.setSpacing(3)
+        title = QLabel("ID Card Generator")
+        title.setObjectName("HeaderTitle")
+        subtitle = QLabel("Offline desktop software — Select the ID card you want to generate")
+        subtitle.setObjectName("HeaderSubtitle")
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+
+        offline_badge = QLabel("OFFLINE MODE")
+        offline_badge.setObjectName("BadgeOffline")
+
+        header_layout.addLayout(title_box, stretch=1)
+        header_layout.addWidget(offline_badge, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        root_layout.addWidget(header)
+
+        # Prompt heading
+        prompt = QLabel("Choose Card Type")
+        prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        prompt.setStyleSheet("font-size: 22px; font-weight: 700; color: #084C2E; margin-top: 8px;")
+        root_layout.addWidget(prompt)
+
+        prompt_sub = QLabel("Select an option below to launch the document extraction and card generation tool.")
+        prompt_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        prompt_sub.setStyleSheet("font-size: 13px; color: #4A6657;")
+        root_layout.addWidget(prompt_sub)
+
+        # Side-by-side option cards
+        cards_row = QHBoxLayout()
+        cards_row.setSpacing(28)
+        cards_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        # Agri Card image: assets/agri_card.* or fallback to template/front.jpeg
+        agri_asset = _find_asset_image("agri_card")
+        if agri_asset:
+            agri_pm = QPixmap(str(agri_asset))
+        elif (TEMPLATE_DIR / "front.jpeg").exists():
+            agri_pm = QPixmap(str(TEMPLATE_DIR / "front.jpeg"))
+        else:
+            agri_pm = _make_placeholder_pixmap(
+                "Agri Card",
+                "Place assets/agri_card.png here to customize this card image.",
+                "#EEF6F0",
+                "#084C2E",
+            )
+
+        # Ration Card image: assets/ration_card.* or clean placeholder
+        ration_asset = _find_asset_image("ration_card")
+        if ration_asset:
+            ration_pm = QPixmap(str(ration_asset))
+        else:
+            ration_pm = _make_placeholder_pixmap(
+                "Ration Card",
+                "Place assets/ration_card.png here\n(Coming in a future update)",
+                "#F5F6F8",
+                "#5A6B78",
+            )
+
+        self.agri_option_card = SelectionCard(
+            title="Agri Card",
+            description="Extract Farmer Registration PDFs, verify details & land records, and generate personalized Farmer ID cards.",
+            pixmap=agri_pm,
+            button_text="Open Agri Card Generator  →",
+            enabled_action=True,
+        )
+        self.agri_option_card.action_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_ArrowForward))
+        self.agri_option_card.action_btn.setIconSize(QSize(16, 16))
+        self.agri_option_card.clicked.connect(self.open_agri_card_page)
+
+        self.ration_option_card = SelectionCard(
+            title="Ration Card",
+            description="Smart Ration Card generation module. This option is currently reserved and will be added later.",
+            pixmap=ration_pm,
+            button_text="Coming Soon",
+            enabled_action=False,
+        )
+
+        cards_row.addWidget(self.agri_option_card)
+        cards_row.addWidget(self.ration_option_card)
+
+        root_layout.addSpacing(8)
+        root_layout.addLayout(cards_row)
+        root_layout.addStretch()
+
+        hint = QLabel("Tip: Add custom images to assets/agri_card.png and assets/ration_card.png anytime.")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setStyleSheet("color: #6B8275; font-size: 11px;")
+        root_layout.addWidget(hint)
+        return page
+
+    def open_agri_card_page(self) -> None:
+        self.pages.setCurrentIndex(1)
+        self.statusBar().showMessage("Agri Card Generator — Upload a Farmer Registration PDF to extract details.")
+
+    def go_home_page(self) -> None:
+        if self._worker and self._worker.isRunning():
+            return
+        self.pages.setCurrentIndex(0)
+        self.statusBar().showMessage("Select a card type to continue.")
+
+    def _build_agri_page(self) -> QWidget:
+        central = QWidget()
+        root_layout = QVBoxLayout(central)
+        root_layout.setContentsMargins(16, 16, 16, 12)
+        root_layout.setSpacing(12)
+
+        # Header banner with Home navigation button
+        header = QWidget()
+        header.setObjectName("HeaderBanner")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(16, 12, 20, 12)
+        header_layout.setSpacing(14)
+
+        self.home_button = QPushButton("  Home")
+        self.home_button.setObjectName("NavButton")
+        self.home_button.setIcon(self._std_icon(QStyle.StandardPixmap.SP_ArrowBack))
+        self.home_button.setIconSize(QSize(16, 16))
+        self.home_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.home_button.setToolTip("Return to card type selection")
+        self.home_button.clicked.connect(self.go_home_page)
+        header_layout.addWidget(self.home_button, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
@@ -362,6 +651,7 @@ class MainWindow(QMainWindow):
         left_layout.setSpacing(12)
 
         self.drop_zone = PdfDropZone()
+        self.drop_zone.upload_button.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogOpenButton))
         self.drop_zone.upload_clicked.connect(self.open_pdf_dialog)
         self.drop_zone.files_dropped.connect(self.add_pdf_files)
         left_layout.addWidget(self.drop_zone)
@@ -376,10 +666,12 @@ class MainWindow(QMainWindow):
         queue_buttons = QHBoxLayout()
         self.clear_button = QPushButton("Clear List")
         self.clear_button.setObjectName("SecondaryButton")
+        self.clear_button.setIcon(self._std_icon(QStyle.StandardPixmap.SP_TrashIcon))
         self.clear_button.clicked.connect(self.clear_files)
         self.clear_button.setEnabled(False)
 
         self.extract_button = QPushButton("Extract Details")
+        self.extract_button.setIcon(self._std_icon(QStyle.StandardPixmap.SP_BrowserReload))
         self.extract_button.setEnabled(False)
         self.extract_button.clicked.connect(self.extract_selected_pdf)
 
@@ -443,9 +735,21 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(self.progress_card)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_details_tab(), "Farmer Details (Editable)")
-        self.tabs.addTab(self._build_preview_tab(), "Generated ID Card")
-        self.tabs.addTab(self._build_raw_text_tab(), "Raw Extracted Text")
+        self.tabs.addTab(
+            self._build_details_tab(),
+            self._std_icon(QStyle.StandardPixmap.SP_FileDialogDetailedView),
+            "Farmer Details (Editable)",
+        )
+        self.tabs.addTab(
+            self._build_preview_tab(),
+            self._std_icon(QStyle.StandardPixmap.SP_DesktopIcon),
+            "Generated ID Card",
+        )
+        self.tabs.addTab(
+            self._build_raw_text_tab(),
+            self._std_icon(QStyle.StandardPixmap.SP_FileDialogContentsView),
+            "Raw Extracted Text",
+        )
         self.tabs.currentChanged.connect(self._on_tab_changed)
         right_layout.addWidget(self.tabs, stretch=1)
 
@@ -453,12 +757,7 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 4)
         root_layout.addWidget(splitter, stretch=1)
-
-        self.setCentralWidget(central)
-
-        status_bar = QStatusBar()
-        self.setStatusBar(status_bar)
-        status_bar.showMessage("Ready — Upload a Farmer Registration PDF to extract details.")
+        return central
 
     @staticmethod
     def _chip_style(state: str) -> str:
@@ -598,10 +897,12 @@ class MainWindow(QMainWindow):
         action_row = QHBoxLayout()
         self.reextract_btn = QPushButton("Re-extract from PDF")
         self.reextract_btn.setObjectName("SecondaryButton")
+        self.reextract_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_BrowserReload))
         self.reextract_btn.setEnabled(False)
         self.reextract_btn.clicked.connect(self.extract_selected_pdf)
 
         self.generate_button = QPushButton("Generate & View ID Card")
+        self.generate_button.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogApplyButton))
         self.generate_button.setEnabled(False)
         self.generate_button.clicked.connect(self.generate_and_show_card)
 
@@ -664,15 +965,18 @@ class MainWindow(QMainWindow):
         self.preview_info_label.setStyleSheet("color: #4A6657; font-size: 12px;")
         self.save_front_btn = QPushButton("Save Front PNG")
         self.save_front_btn.setObjectName("SecondaryButton")
+        self.save_front_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogSaveButton))
         self.save_front_btn.setEnabled(False)
         self.save_front_btn.clicked.connect(lambda: self._export_card_png("front"))
 
         self.save_back_btn = QPushButton("Save Back PNG")
         self.save_back_btn.setObjectName("SecondaryButton")
+        self.save_back_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogSaveButton))
         self.save_back_btn.setEnabled(False)
         self.save_back_btn.clicked.connect(lambda: self._export_card_png("back"))
 
         self.save_pdf_btn = QPushButton("Export Print PDF")
+        self.save_pdf_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DriveFDIcon))
         self.save_pdf_btn.setEnabled(False)
         self.save_pdf_btn.clicked.connect(self._export_cards_pdf)
 
