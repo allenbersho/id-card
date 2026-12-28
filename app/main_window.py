@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGraphicsDropShadowEffect,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -81,66 +82,104 @@ QLabel#HeaderSubtitle {
     background: transparent;
 }
 QWidget#HomePage {
-    background-color: #F4F5F7;
-    color: #1F2328;
+    background-color: #F8F9FB;
+    color: #101828;
 }
-QWidget#HomeHeaderBanner {
-    background-color: #24292F;
-    border-radius: 8px;
+QWidget#HomeTopBar {
+    background-color: #FFFFFF;
+    border-bottom: 1px solid #EAECF0;
 }
-QLabel#HomeHeaderTitle {
-    color: #FFFFFF;
-    font-size: 20px;
+QLabel#HomeBrandTitle {
+    color: #101828;
+    font-size: 16px;
     font-weight: 700;
     background: transparent;
 }
-QLabel#HomeHeaderSubtitle {
-    color: #D0D7DE;
-    font-size: 12px;
+QLabel#HomeVersionChip {
+    background-color: #F2F4F7;
+    color: #475467;
+    border: 1px solid #E4E7EC;
+    border-radius: 10px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QLabel#HomeEyebrow {
+    color: #475467;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.4px;
+    background: transparent;
+}
+QLabel#HomeHeroTitle {
+    color: #101828;
+    font-size: 28px;
+    font-weight: 700;
+    background: transparent;
+}
+QLabel#HomeHeroSubtitle {
+    color: #667085;
+    font-size: 14px;
     background: transparent;
 }
 QFrame#HomeSelectCard {
     background-color: #FFFFFF;
-    border: 2px solid #D0D7DE;
-    border-radius: 14px;
+    border: 1px solid #E4E7EC;
+    border-radius: 16px;
 }
 QFrame#HomeSelectCard:hover {
-    border: 2px solid #24292F;
-    background-color: #FAFBFC;
+    border: 1px solid #084C2E;
+    background-color: #FFFFFF;
 }
 QFrame#HomeSelectCardDisabled {
-    background-color: #F6F8FA;
-    border: 2px solid #D8DEE4;
-    border-radius: 14px;
+    background-color: #FFFFFF;
+    border: 1px solid #EAECF0;
+    border-radius: 16px;
+}
+QFrame#HomeThumbFrame {
+    background-color: #F9FAFB;
+    border: 1px solid #EAECF0;
+    border-radius: 10px;
 }
 QLabel#HomeCardTitle {
-    color: #1F2328;
-    font-size: 19px;
+    color: #101828;
+    font-size: 18px;
     font-weight: 700;
     background: transparent;
 }
 QLabel#HomeCardDesc {
-    color: #57606A;
-    font-size: 12px;
+    color: #667085;
+    font-size: 13px;
     background: transparent;
 }
+QLabel#ReadyBadge {
+    background-color: #ECFDF3;
+    color: #067647;
+    border: 1px solid #ABEFC6;
+    border-radius: 10px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+}
 QPushButton#HomeActionBtn {
-    background-color: #24292F;
+    background-color: #101828;
     color: #FFFFFF;
     border: none;
-    border-radius: 6px;
-    padding: 9px 14px;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-size: 13px;
     font-weight: 600;
 }
 QPushButton#HomeActionBtn:hover {
-    background-color: #3A424A;
+    background-color: #084C2E;
 }
 QPushButton#HomeDisabledBtn {
-    background-color: #EAEEF2;
-    color: #6E7781;
-    border: 1px solid #D0D7DE;
-    border-radius: 6px;
-    padding: 9px 14px;
+    background-color: #F2F4F7;
+    color: #98A2B3;
+    border: 1px solid #EAECF0;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-size: 13px;
     font-weight: 600;
 }
 QPushButton#NavButton {
@@ -385,43 +424,60 @@ class SelectionCard(QFrame):
         super().__init__(parent)
         self.enabled_action = enabled_action
         self.setObjectName("HomeSelectCard" if enabled_action else "HomeSelectCardDisabled")
-        self.setFixedWidth(380)
-        self.setMinimumHeight(370)
+        self.setFixedWidth(390)
+        self.setFixedHeight(410)
         if enabled_action:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(12)
+        # Subtle modern elevation shadow
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(22)
+        shadow.setXOffset(0)
+        shadow.setYOffset(6)
+        shadow.setColor(QColor(16, 24, 40, 18))
+        self.setGraphicsEffect(shadow)
 
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(14)
+
+        thumb_frame = QFrame()
+        thumb_frame.setObjectName("HomeThumbFrame")
+        thumb_frame.setFixedHeight(210)
+        thumb_layout = QVBoxLayout(thumb_frame)
+        thumb_layout.setContentsMargins(8, 8, 8, 8)
         img_label = QLabel()
         img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        img_label.setFixedHeight(205)
         img_label.setStyleSheet("background: transparent; border: none;")
         img_label.setPixmap(
-            pixmap.scaled(340, 200, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            pixmap.scaled(334, 194, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         )
-        layout.addWidget(img_label)
+        thumb_layout.addWidget(img_label)
+        layout.addWidget(thumb_frame)
 
         title_row = QHBoxLayout()
         title_label = QLabel(title)
         title_label.setObjectName("HomeCardTitle")
         title_row.addWidget(title_label)
         title_row.addStretch()
-        if not enabled_action:
+        if enabled_action:
+            badge = QLabel("●  Ready")
+            badge.setObjectName("ReadyBadge")
+        else:
             badge = QLabel("Coming Soon")
             badge.setObjectName("ComingSoonBadge")
-            title_row.addWidget(badge)
+        title_row.addWidget(badge)
         layout.addLayout(title_row)
 
         desc_label = QLabel(description)
         desc_label.setObjectName("HomeCardDesc")
         desc_label.setWordWrap(True)
+        desc_label.setFixedHeight(44)
+        desc_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(desc_label)
 
-        layout.addStretch()
-
         self.action_btn = QPushButton(button_text)
+        self.action_btn.setFixedHeight(40)
         if enabled_action:
             self.action_btn.setObjectName("HomeActionBtn")
             self.action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -569,38 +625,64 @@ class MainWindow(QMainWindow):
     def _build_home_page(self) -> QWidget:
         page = QWidget()
         page.setObjectName("HomePage")
-        root_layout = QVBoxLayout(page)
-        root_layout.setContentsMargins(24, 24, 24, 18)
-        root_layout.setSpacing(20)
+        outer_layout = QVBoxLayout(page)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
 
-        # Neutral Header banner
-        header = QWidget()
-        header.setObjectName("HomeHeaderBanner")
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(22, 16, 22, 16)
+        # Clean minimal top bar
+        top_bar = QWidget()
+        top_bar.setObjectName("HomeTopBar")
+        top_bar.setFixedHeight(58)
+        top_layout = QHBoxLayout(top_bar)
+        top_layout.setContentsMargins(28, 0, 28, 0)
+        top_layout.setSpacing(10)
 
-        title_box = QVBoxLayout()
-        title_box.setSpacing(3)
-        title = QLabel("ID Card Generator")
-        title.setObjectName("HomeHeaderTitle")
-        subtitle = QLabel("Select the ID card you want to generate")
-        subtitle.setObjectName("HomeHeaderSubtitle")
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
+        brand_icon = QLabel()
+        brand_icon.setPixmap(self._std_icon(QStyle.StandardPixmap.SP_FileDialogDetailedView).pixmap(20, 20))
+        brand_icon.setStyleSheet("background: transparent;")
 
-        header_layout.addLayout(title_box, stretch=1)
-        root_layout.addWidget(header)
+        brand_title = QLabel("ID Card Studio")
+        brand_title.setObjectName("HomeBrandTitle")
 
-        # Prompt heading
-        prompt = QLabel("Choose Card Type")
-        prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        prompt.setStyleSheet("font-size: 22px; font-weight: 700; color: #1F2328; margin-top: 8px; background: transparent;")
-        root_layout.addWidget(prompt)
+        version_chip = QLabel("v1.0")
+        version_chip.setObjectName("HomeVersionChip")
 
-        prompt_sub = QLabel("Select an option below to launch the document extraction and card generation tool.")
-        prompt_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        prompt_sub.setStyleSheet("font-size: 13px; color: #57606A; background: transparent;")
-        root_layout.addWidget(prompt_sub)
+        top_layout.addWidget(brand_icon)
+        top_layout.addWidget(brand_title)
+        top_layout.addStretch()
+        top_layout.addWidget(version_chip)
+        outer_layout.addWidget(top_bar)
+
+        # Centered body area
+        body = QWidget()
+        body.setStyleSheet("background: transparent;")
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(32, 24, 32, 20)
+        body_layout.setSpacing(0)
+
+        body_layout.addStretch(2)
+
+        # Welcome hero block
+        eyebrow = QLabel("WELCOME")
+        eyebrow.setObjectName("HomeEyebrow")
+        eyebrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        body_layout.addWidget(eyebrow)
+        body_layout.addSpacing(8)
+
+        hero_title = QLabel("Welcome to ID Card Studio")
+        hero_title.setObjectName("HomeHeroTitle")
+        hero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        body_layout.addWidget(hero_title)
+        body_layout.addSpacing(8)
+
+        hero_sub = QLabel(
+            "Select a card module below to extract registration details and generate print-ready ID cards."
+        )
+        hero_sub.setObjectName("HomeHeroSubtitle")
+        hero_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hero_sub.setWordWrap(True)
+        body_layout.addWidget(hero_sub)
+        body_layout.addSpacing(34)
 
         # Side-by-side option cards
         cards_row = QHBoxLayout()
@@ -637,18 +719,18 @@ class MainWindow(QMainWindow):
 
         self.agri_option_card = SelectionCard(
             title="Agri Card",
-            description="Extract Farmer Registration PDFs, verify details & land records, and generate personalized Farmer ID cards.",
+            description="Extract Farmer Registration PDFs, verify details & land records, and export Farmer ID cards.",
             pixmap=agri_pm,
-            button_text="Open Agri Card Generator  →",
+            button_text="Open Agri Card  →",
             enabled_action=True,
         )
         self.agri_option_card.action_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_ArrowForward))
-        self.agri_option_card.action_btn.setIconSize(QSize(16, 16))
+        self.agri_option_card.action_btn.setIconSize(QSize(15, 15))
         self.agri_option_card.clicked.connect(self.open_agri_card_page)
 
         self.ration_option_card = SelectionCard(
             title="Ration Card",
-            description="Smart Ration Card generation module. This option is currently reserved and will be added later.",
+            description="Smart Family Ration Card generation module. Reserved for an upcoming release.",
             pixmap=ration_pm,
             button_text="Coming Soon",
             enabled_action=False,
@@ -656,15 +738,16 @@ class MainWindow(QMainWindow):
 
         cards_row.addWidget(self.agri_option_card)
         cards_row.addWidget(self.ration_option_card)
+        body_layout.addLayout(cards_row)
 
-        root_layout.addSpacing(8)
-        root_layout.addLayout(cards_row)
-        root_layout.addStretch()
+        body_layout.addStretch(3)
 
-        hint = QLabel("Templates loaded from template/agricuture/ and template/ration/.")
+        hint = QLabel("Templates: template/agricuture/  •  template/ration/")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setStyleSheet("color: #6E7781; font-size: 11px; background: transparent;")
-        root_layout.addWidget(hint)
+        hint.setStyleSheet("color: #98A2B3; font-size: 11px; background: transparent;")
+        body_layout.addWidget(hint)
+
+        outer_layout.addWidget(body, stretch=1)
         return page
 
     def open_agri_card_page(self) -> None:
