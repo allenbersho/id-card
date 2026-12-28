@@ -7,10 +7,13 @@ from pathlib import Path
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -23,6 +26,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QSplitter,
     QStackedWidget,
     QStatusBar,
@@ -35,7 +39,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.card_generator import export_cards_as_pdf, generate_id_cards
+from app.card_generator import (
+    CARD_PRESETS,
+    CardDimensions,
+    export_card_as_png,
+    export_cards_as_pdf,
+    generate_id_cards,
+)
 from app.extractor import extract_farmer_record, validate_record
 from app.models import FarmerRecord, LandDetail
 
@@ -255,7 +265,11 @@ QStatusBar {
 
 
 def _pil_to_qpixmap(pil_img) -> QPixmap:
-    """Convert a Pillow RGB Image into a QPixmap."""
+    """Convert a Pillow RGB or RGBA Image into a QPixmap."""
+    if pil_img.mode == "RGBA":
+        data = pil_img.tobytes("raw", "RGBA")
+        qimg = QImage(data, pil_img.width, pil_img.height, pil_img.width * 4, QImage.Format.Format_RGBA8888)
+        return QPixmap.fromImage(qimg.copy())
     rgb = pil_img.convert("RGB")
     data = rgb.tobytes("raw", "RGB")
     qimg = QImage(data, rgb.width, rgb.height, rgb.width * 3, QImage.Format.Format_RGB888)
@@ -450,7 +464,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Farmer ID Card Generator")
+        self.setWindowTitle("ID Card Generator")
         self.resize(1180, 760)
         self.setMinimumSize(940, 620)
         self.setStyleSheet(STYLESHEET)
@@ -459,6 +473,9 @@ class MainWindow(QMainWindow):
         self.records: dict[Path, FarmerRecord] = {}
         self._generated_front = None
         self._generated_back = None
+        self._current_dims = CardDimensions()
+        self._updating_dims = False
+        self._aspect_ratio = 85.6 / 54.0
         self._loading_form = False
         self._worker: ExtractionWorker | None = None
         self._spinner_idx = 0
@@ -959,6 +976,88 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
+        # Card Dimensions & Print Quality panel
+        dims_group = QGroupBox("Card Dimensions & Print Quality (Lossless Rendering)")
+        dims_grid = QGridLayout(dims_group)
+        dims_grid.setHorizontalSpacing(10)
+        dims_grid.setVerticalSpacing(8)
+
+        self.preset_combo = QComboBox()
+        for label, *_ in CARD_PRESETS:
+            self.preset_combo.addItem(label)
+        self.preset_combo.addItem("Custom")
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
+
+        self.unit_combo = QComboBox()
+        self.unit_combo.addItems(["mm", "cm", "in", "px"])
+        self.unit_combo.currentTextChanged.connect(self._on_unit_changed)
+
+        self.width_spin = QDoubleSpinBox()
+        self.width_spin.setRange(1.0, 5000.0)
+        self.width_spin.setDecimals(2)
+        self.width_spin.setValue(85.6)
+        self.width_spin.valueChanged.connect(self._on_width_changed)
+
+        self.height_spin = QDoubleSpinBox()
+        self.height_spin.setRange(1.0, 5000.0)
+        self.height_spin.setDecimals(2)
+        self.height_spin.setValue(54.0)
+        self.height_spin.valueChanged.connect(self._on_height_changed)
+
+        self.dpi_spin = QSpinBox()
+        self.dpi_spin.setRange(72, 600)
+        self.dpi_spin.setSingleStep(50)
+        self.dpi_spin.setValue(300)
+        self.dpi_spin.valueChanged.connect(self._on_dim_param_changed)
+
+        self.radius_spin = QDoubleSpinBox()
+        self.radius_spin.setRange(0.0, 8.0)
+        self.radius_spin.setDecimals(1)
+        self.radius_spin.setSuffix(" mm")
+        self.radius_spin.setValue(0.0)
+        self.radius_spin.valueChanged.connect(self._on_dim_param_changed)
+
+        self.bleed_spin = QDoubleSpinBox()
+        self.bleed_spin.setRange(0.0, 6.0)
+        self.bleed_spin.setDecimals(1)
+        self.bleed_spin.setSuffix(" mm")
+        self.bleed_spin.setValue(0.0)
+        self.bleed_spin.valueChanged.connect(self._on_dim_param_changed)
+
+        self.lock_ratio_cb = QCheckBox("Lock aspect ratio")
+        self.lock_ratio_cb.setChecked(True)
+
+        self.apply_dims_btn = QPushButton("Apply & Re-render")
+        self.apply_dims_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogApplyButton))
+        self.apply_dims_btn.clicked.connect(lambda: self._render_current_card(switch_tab=False))
+
+        self.dims_summary_label = QLabel("")
+        self.dims_summary_label.setStyleSheet("color: #084C2E; font-weight: 600; font-size: 12px;")
+
+        dims_grid.addWidget(QLabel("Preset:"), 0, 0)
+        dims_grid.addWidget(self.preset_combo, 0, 1, 1, 3)
+        dims_grid.addWidget(QLabel("Unit:"), 0, 4)
+        dims_grid.addWidget(self.unit_combo, 0, 5)
+
+        dims_grid.addWidget(QLabel("Width:"), 1, 0)
+        dims_grid.addWidget(self.width_spin, 1, 1)
+        dims_grid.addWidget(QLabel("Height:"), 1, 2)
+        dims_grid.addWidget(self.height_spin, 1, 3)
+        dims_grid.addWidget(QLabel("DPI:"), 1, 4)
+        dims_grid.addWidget(self.dpi_spin, 1, 5)
+
+        dims_grid.addWidget(QLabel("Corner Radius:"), 2, 0)
+        dims_grid.addWidget(self.radius_spin, 2, 1)
+        dims_grid.addWidget(QLabel("Bleed:"), 2, 2)
+        dims_grid.addWidget(self.bleed_spin, 2, 3)
+        dims_grid.addWidget(self.lock_ratio_cb, 2, 4, 1, 2)
+
+        dims_grid.addWidget(self.dims_summary_label, 3, 0, 1, 4)
+        dims_grid.addWidget(self.apply_dims_btn, 3, 4, 1, 2)
+
+        layout.addWidget(dims_group)
+        self._update_dims_summary()
+
         # Export actions row
         export_bar = QHBoxLayout()
         self.preview_info_label = QLabel("Showing base template. Upload a PDF or click 'Generate & View ID Card'.")
@@ -1029,6 +1128,100 @@ class MainWindow(QMainWindow):
         if index == 1 and self._current_pdf() is not None:
             self._render_current_card(switch_tab=False)
 
+    def _read_dimensions(self) -> CardDimensions:
+        return CardDimensions(
+            width=float(self.width_spin.value()),
+            height=float(self.height_spin.value()),
+            unit=self.unit_combo.currentText(),
+            dpi=int(self.dpi_spin.value()),
+            corner_radius_mm=float(self.radius_spin.value()),
+            bleed_mm=float(self.bleed_spin.value()),
+        )
+
+    def _update_dims_summary(self) -> None:
+        dims = self._read_dimensions()
+        self._current_dims = dims
+        ow, oh = dims.output_pixel_size
+        self.dims_summary_label.setText(
+            f"Output: {ow} × {oh} px  |  {dims.dpi} DPI  |  "
+            f"{dims.width_mm:.1f} × {dims.height_mm:.1f} mm"
+            + (f"  (+{dims.bleed_mm:.1f} mm bleed)" if dims.bleed_mm > 0 else "")
+        )
+
+    def _on_preset_changed(self, index: int) -> None:
+        if index < 0 or index >= len(CARD_PRESETS):
+            return
+        _, w, h, unit, dpi = CARD_PRESETS[index]
+        self._updating_dims = True
+        try:
+            self.unit_combo.setCurrentText(unit)
+            self.width_spin.setDecimals(0 if unit == "px" else 2)
+            self.height_spin.setDecimals(0 if unit == "px" else 2)
+            self.width_spin.setValue(w)
+            self.height_spin.setValue(h)
+            self.dpi_spin.setValue(dpi)
+            self._aspect_ratio = w / h if h > 0 else 1.585
+        finally:
+            self._updating_dims = False
+        self._update_dims_summary()
+
+    def _on_unit_changed(self, new_unit: str) -> None:
+        if self._updating_dims:
+            return
+        # Convert current mm dimensions cleanly to the newly selected unit
+        mm_w = self._current_dims.width_mm
+        mm_h = self._current_dims.height_mm
+        dpi = int(self.dpi_spin.value())
+        if new_unit == "mm":
+            w, h = mm_w, mm_h
+        elif new_unit == "cm":
+            w, h = mm_w / 10.0, mm_h / 10.0
+        elif new_unit == "in":
+            w, h = mm_w / 25.4, mm_h / 25.4
+        else:  # px
+            w = (mm_w / 25.4) * dpi
+            h = (mm_h / 25.4) * dpi
+
+        self._updating_dims = True
+        try:
+            self.width_spin.setDecimals(0 if new_unit == "px" else 2)
+            self.height_spin.setDecimals(0 if new_unit == "px" else 2)
+            self.width_spin.setValue(w)
+            self.height_spin.setValue(h)
+            self.preset_combo.setCurrentIndex(len(CARD_PRESETS))  # Custom
+        finally:
+            self._updating_dims = False
+        self._update_dims_summary()
+
+    def _on_width_changed(self, new_w: float) -> None:
+        if self._updating_dims:
+            return
+        self._updating_dims = True
+        try:
+            if self.lock_ratio_cb.isChecked() and self._aspect_ratio > 0:
+                self.height_spin.setValue(max(1.0, new_w / self._aspect_ratio))
+            self.preset_combo.setCurrentIndex(len(CARD_PRESETS))  # Custom
+        finally:
+            self._updating_dims = False
+        self._update_dims_summary()
+
+    def _on_height_changed(self, new_h: float) -> None:
+        if self._updating_dims:
+            return
+        self._updating_dims = True
+        try:
+            if self.lock_ratio_cb.isChecked() and self._aspect_ratio > 0:
+                self.width_spin.setValue(max(1.0, new_h * self._aspect_ratio))
+            self.preset_combo.setCurrentIndex(len(CARD_PRESETS))  # Custom
+        finally:
+            self._updating_dims = False
+        self._update_dims_summary()
+
+    def _on_dim_param_changed(self, *args) -> None:
+        if self._updating_dims:
+            return
+        self._update_dims_summary()
+
     def _render_current_card(self, switch_tab: bool = True) -> None:
         path = self._current_pdf()
         if path is None:
@@ -1039,7 +1232,11 @@ class MainWindow(QMainWindow):
             self.records[path] = record
 
         self._sync_form_to_record()
-        front_img, back_img = generate_id_cards(record)
+        dims = self._read_dimensions()
+        self._current_dims = dims
+        self._update_dims_summary()
+
+        front_img, back_img = generate_id_cards(record, dims=dims, keep_alpha=(dims.corner_radius_mm > 0))
         self._generated_front = front_img
         self._generated_back = back_img
 
@@ -1048,13 +1245,14 @@ class MainWindow(QMainWindow):
         self.save_back_btn.setEnabled(True)
         self.save_pdf_btn.setEnabled(True)
         label_name = record.name or path.name
-        self.preview_info_label.setText(f"Live preview generated for: {label_name}")
+        ow, oh = dims.output_pixel_size
+        self.preview_info_label.setText(f"Live preview: {label_name}  ({ow}×{oh} px @ {dims.dpi} DPI)")
         if switch_tab:
             self.tabs.setCurrentIndex(1)
 
     def generate_and_show_card(self) -> None:
         self._render_current_card(switch_tab=True)
-        self.statusBar().showMessage("ID card generated from current form details. You can edit and regenerate anytime.")
+        self.statusBar().showMessage("ID card generated from current form details and card dimensions.")
 
     def _export_card_png(self, side: str) -> None:
         img = self._generated_front if side == "front" else self._generated_back
@@ -1073,8 +1271,10 @@ class MainWindow(QMainWindow):
             "PNG Image (*.png)",
         )
         if out_path:
-            img.save(out_path, "PNG")
-            self.statusBar().showMessage(f"Saved {side} card to {out_path}")
+            export_card_as_png(img, out_path, self._current_dims)
+            self.statusBar().showMessage(
+                f"Saved lossless {side} PNG ({img.width}×{img.height} px @ {self._current_dims.dpi} DPI) to {out_path}"
+            )
 
     def _export_cards_pdf(self) -> None:
         if self._generated_front is None or self._generated_back is None:
@@ -1091,8 +1291,13 @@ class MainWindow(QMainWindow):
             "PDF File (*.pdf)",
         )
         if out_path:
-            export_cards_as_pdf(self._generated_front, self._generated_back, out_path)
-            QMessageBox.information(self, "PDF Exported", f"Print-ready ID card PDF saved to:\n\n{out_path}")
+            export_cards_as_pdf(self._generated_front, self._generated_back, out_path, dims=self._current_dims)
+            QMessageBox.information(
+                self,
+                "PDF Exported",
+                f"Print-ready ID card PDF saved to:\n\n{out_path}\n\n"
+                f"Size: {self._current_dims.width_mm:.1f} × {self._current_dims.height_mm:.1f} mm @ {self._current_dims.dpi} DPI",
+            )
             self.statusBar().showMessage(f"Exported print-ready PDF to {out_path}")
 
     def _current_pdf(self) -> Path | None:

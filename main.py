@@ -9,8 +9,8 @@ from app.main_window import MainWindow
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("Farmer ID Card Generator")
-    app.setOrganizationName("AgriRecord")
+    app.setApplicationName("ID Card Generator")
+    app.setOrganizationName("Alen Net Center")
 
     window = MainWindow()
     window.show()
