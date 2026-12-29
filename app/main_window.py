@@ -69,6 +69,7 @@ from app.paths import (
     RATION_TEMPLATE_DIR,
     TEMPLATE_DIR,
 )
+from app.ration_window import RationCardPage
 
 LAND_COLUMNS = ["District", "Sub Dist", "Village", "Khata", "Khasra", "Area"]
 SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -867,9 +868,13 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.home_page = self._build_home_page()
         self.agri_page = self._build_agri_page()
+        self.ration_page = RationCardPage()
+        self.ration_page.home_requested.connect(self.go_home_page)
+        self.ration_page.status_message.connect(lambda msg: self.statusBar().showMessage(msg))
 
-        self.pages.addWidget(self.home_page)  # index 0
-        self.pages.addWidget(self.agri_page)  # index 1
+        self.pages.addWidget(self.home_page)    # index 0
+        self.pages.addWidget(self.agri_page)    # index 1
+        self.pages.addWidget(self.ration_page)  # index 2
         self.setCentralWidget(self.pages)
 
         status_bar = QStatusBar()
@@ -1002,11 +1007,12 @@ class MainWindow(QMainWindow):
 
         self.ration_option_card = SelectionCard(
             title="Ration Card",
-            description="Smart Family Ration Card generation module. Reserved for an upcoming release.",
+            description="Extract Tamil Nadu TNPDS Family Card PDFs with full Tamil Unicode support.",
             pixmap=ration_pm,
-            button_text="Coming Soon",
-            enabled_action=False,
+            button_text="Open Ration Card  →",
+            enabled_action=True,
         )
+        self.ration_option_card.clicked.connect(self.open_ration_card_page)
 
         cards_row.addWidget(self.agri_option_card)
         cards_row.addWidget(self.ration_option_card)
@@ -1040,6 +1046,10 @@ class MainWindow(QMainWindow):
     def open_agri_card_page(self) -> None:
         self.pages.setCurrentIndex(1)
         self.statusBar().showMessage("Agri Card Generator — Upload a Farmer Registration PDF to extract details.")
+
+    def open_ration_card_page(self) -> None:
+        self.pages.setCurrentIndex(2)
+        self.statusBar().showMessage("Ration Card Extractor — Upload a Tamil Nadu TNPDS PDF to extract Tamil details.")
 
     def go_home_page(self) -> None:
         if self._worker and self._worker.isRunning():
