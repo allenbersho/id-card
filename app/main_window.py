@@ -922,7 +922,7 @@ class MainWindow(QMainWindow):
         brand_col.addWidget(brand_title)
         brand_col.addWidget(brand_sub)
 
-        version_chip = QLabel("v1.0")
+        version_chip = QLabel("v1.1")
         version_chip.setObjectName("HomeVersionChip")
         version_chip.setFixedHeight(26)
 
@@ -1036,7 +1036,7 @@ class MainWindow(QMainWindow):
         footer_center.setAlignment(Qt.AlignmentFlag.AlignCenter)
         footer_center.setStyleSheet("color: #FFFFFF; font-size: 11px; font-weight: 700; background: transparent;")
 
-        footer_right = QLabel("Desktop Edition  •  v1.0")
+        footer_right = QLabel("Desktop Edition  •  v1.1")
         footer_right.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         footer_right.setStyleSheet("color: #B8D4E8; font-size: 11px; font-weight: 500; background: transparent;")
 

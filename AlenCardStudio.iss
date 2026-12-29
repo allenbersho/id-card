@@ -2,7 +2,7 @@
 ; Keep AppId unchanged across future releases so upgrades install cleanly in place.
 
 #define MyAppName "Alen CardStudio"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Alen Net Center"
 #define MyAppExeName "AlenCardStudio.exe"
 
