@@ -5,7 +5,18 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont, QImage, QPainter, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QFont,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -82,76 +93,82 @@ QLabel#HeaderSubtitle {
     background: transparent;
 }
 QWidget#HomePage {
-    background-color: #F8F9FB;
-    color: #101828;
+    background-color: #FFFFFF;
+    color: #1A2B6D;
 }
 QWidget#HomeBody {
     background: transparent;
 }
 QWidget#HomeTopBar {
-    background-color: #FFFFFF;
-    border-bottom: 1px solid #EAECF0;
+    background-color: rgba(255, 255, 255, 240);
+    border-bottom: 1px solid #C8D5EA;
 }
 QLabel#HomeBrandTitle {
-    color: #101828;
-    font-size: 16px;
-    font-weight: 700;
+    color: #1A2B6D;
+    font-size: 18px;
+    font-weight: 800;
+    background: transparent;
+}
+QLabel#HomeBrandSub {
+    color: #516487;
+    font-size: 11px;
+    font-weight: 600;
     background: transparent;
 }
 QLabel#HomeVersionChip {
-    background-color: #F2F4F7;
-    color: #475467;
-    border: 1px solid #E4E7EC;
+    background-color: #FDF2F2;
+    color: #9E2A2B;
+    border: 1px solid #E8BABA;
     border-radius: 10px;
-    padding: 3px 9px;
-    font-size: 11px;
-    font-weight: 600;
-}
-QLabel#HomeEyebrow {
-    color: #475467;
+    padding: 3px 10px;
     font-size: 11px;
     font-weight: 700;
-    letter-spacing: 1.4px;
+}
+QLabel#HomeEyebrow {
+    color: #9E2A2B;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
     background: transparent;
 }
 QLabel#HomeHeroTitle {
-    color: #101828;
-    font-size: 28px;
-    font-weight: 700;
+    color: #1D3E8A;
+    font-size: 30px;
+    font-weight: 800;
     background: transparent;
 }
 QLabel#HomeHeroSubtitle {
-    color: #667085;
+    color: #425678;
     font-size: 14px;
     background: transparent;
 }
 QFrame#HomeSelectCard {
     background-color: #FFFFFF;
-    border: 1px solid #E4E7EC;
-    border-radius: 16px;
+    border: 1.5px solid #B8C8E2;
+    border-radius: 14px;
 }
 QFrame#HomeSelectCard:hover {
-    border: 1px solid #084C2E;
-    background-color: #FFFFFF;
+    border: 2px solid #1D3E8A;
+    background-color: #FAFCFF;
 }
 QFrame#HomeSelectCardDisabled {
     background-color: #FFFFFF;
-    border: 1px solid #EAECF0;
-    border-radius: 16px;
+    border: 1.5px solid #D2DCEB;
+    border-radius: 14px;
 }
 QFrame#HomeThumbFrame {
-    background-color: #F9FAFB;
-    border: 1px solid #EAECF0;
+    background-color: #F4F8FC;
+    border: 1px solid #D6E1F0;
     border-radius: 10px;
 }
 QLabel#HomeCardTitle {
-    color: #101828;
+    color: #1A2B6D;
     font-size: 18px;
     font-weight: 700;
     background: transparent;
 }
 QLabel#HomeCardDesc {
-    color: #667085;
+    color: #4B5F80;
     font-size: 13px;
     background: transparent;
 }
@@ -165,21 +182,27 @@ QLabel#ReadyBadge {
     font-weight: 600;
 }
 QPushButton#HomeActionBtn {
-    background-color: #101828;
+    background-color: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #1A2B6D, stop: 1 #23509E
+    );
     color: #FFFFFF;
     border: none;
     border-radius: 8px;
     padding: 10px 16px;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 700;
 }
 QPushButton#HomeActionBtn:hover {
-    background-color: #084C2E;
+    background-color: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #0A4A6B, stop: 1 #137A9C
+    );
 }
 QPushButton#HomeDisabledBtn {
-    background-color: #F2F4F7;
-    color: #98A2B3;
-    border: 1px solid #EAECF0;
+    background-color: #F1F5FA;
+    color: #8B9BB4;
+    border: 1px solid #D6E0EE;
     border-radius: 8px;
     padding: 10px 16px;
     font-size: 13px;
@@ -504,6 +527,121 @@ def _make_placeholder_pixmap(title: str, subtitle: str, bg_hex: str, accent_hex:
     return pm
 
 
+class _HomeCanvas(QWidget):
+    """Custom-painted white/royal-blue/teal-wave backdrop inspired by the chosen theme."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("HomePage")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = float(self.width())
+        h = float(self.height())
+
+        # Base crisp white -> very soft ice-blue gradient
+        bg = QLinearGradient(0, 0, 0, h)
+        bg.setColorAt(0.0, QColor("#FFFFFF"))
+        bg.setColorAt(0.72, QColor("#F5F9FD"))
+        bg.setColorAt(1.0, QColor("#EAF2FA"))
+        painter.fillRect(self.rect(), bg)
+
+        # Faint flowing watermark curves across the light canvas
+        wave_pen = QPen(QColor(186, 206, 232, 65), 1.2)
+        painter.setPen(wave_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for i in range(6):
+            y_base = h * (0.18 + i * 0.105)
+            path = QPainterPath()
+            path.moveTo(0, y_base)
+            path.cubicTo(w * 0.28, y_base - 24, w * 0.68, y_base + 24, w, y_base - 6)
+            painter.drawPath(path)
+
+        # Bottom layered teal-navy decorative wave banner (matching reference theme)
+        wave_h = min(92.0, max(64.0, h * 0.115))
+        y_top = h - wave_h
+
+        # Back lighter teal ribbon
+        back_wave = QPainterPath()
+        back_wave.moveTo(0, y_top + 10)
+        back_wave.cubicTo(w * 0.30, y_top + 48, w * 0.66, y_top - 12, w, y_top + 14)
+        back_wave.lineTo(w, h)
+        back_wave.lineTo(0, h)
+        back_wave.closeSubpath()
+        grad_back = QLinearGradient(0, y_top, w, h)
+        grad_back.setColorAt(0.0, QColor("#0B4F6C"))
+        grad_back.setColorAt(0.55, QColor("#137A9C"))
+        grad_back.setColorAt(1.0, QColor("#0B3B5E"))
+        painter.fillPath(back_wave, grad_back)
+
+        # Front deep navy-teal wave
+        front_wave = QPainterPath()
+        front_wave.moveTo(0, y_top + 26)
+        front_wave.cubicTo(w * 0.36, y_top + 60, w * 0.68, y_top + 8, w, y_top + 30)
+        front_wave.lineTo(w, h)
+        front_wave.lineTo(0, h)
+        front_wave.closeSubpath()
+        grad_front = QLinearGradient(0, y_top + 10, w, h)
+        grad_front.setColorAt(0.0, QColor("#041F35"))
+        grad_front.setColorAt(0.45, QColor("#08415F"))
+        grad_front.setColorAt(1.0, QColor("#03192B"))
+        painter.fillPath(front_wave, grad_front)
+
+        # Crisp top deep-navy accent bar & subtle side frame border
+        top_grad = QLinearGradient(0, 0, w, 0)
+        top_grad.setColorAt(0.0, QColor("#05223C"))
+        top_grad.setColorAt(0.5, QColor("#1A3B7A"))
+        top_grad.setColorAt(1.0, QColor("#05223C"))
+        painter.fillRect(0, 0, int(w), 7, top_grad)
+
+        frame_pen = QPen(QColor("#083358"), 3)
+        painter.setPen(frame_pen)
+        painter.drawLine(0, 0, 0, int(h))
+        painter.drawLine(int(w) - 1, 0, int(w) - 1, int(h))
+        painter.end()
+
+
+class _CrimsonDoubleRule(QWidget):
+    """Subtle horizontal crimson double-rule ornament flanking the welcome eyebrow."""
+
+    def __init__(self, width: int = 58, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(width, 10)
+        self.setStyleSheet("background: transparent;")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setPen(QPen(QColor("#9E2A2B"), 1.3))
+        p.drawLine(0, 2, self.width(), 2)
+        p.drawLine(0, 6, self.width(), 6)
+        p.end()
+
+
+class _BrandMark(QWidget):
+    """Clean circular royal-blue brand emblem with 'A' monogram for Alen CardStudio."""
+
+    def __init__(self, size: int = 36, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.setStyleSheet("background: transparent;")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        grad = QLinearGradient(0, 0, self.width(), self.height())
+        grad.setColorAt(0.0, QColor("#1A2B6D"))
+        grad.setColorAt(1.0, QColor("#2B62B3"))
+        p.setBrush(grad)
+        p.setPen(QPen(QColor("#0B204A"), 1.2))
+        p.drawEllipse(1, 1, self.width() - 2, self.height() - 2)
+        p.setPen(QColor("#FFFFFF"))
+        font = QFont("Segoe UI", round(self.height() * 0.44), QFont.Weight.Bold)
+        p.setFont(font)
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "A")
+        p.end()
+
+
 class SelectionCard(QFrame):
     """Clickable option card on the Home screen."""
 
@@ -675,7 +813,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("ID Card Generator")
+        self.setWindowTitle("Alen CardStudio")
         self.resize(1180, 760)
         self.setMinimumSize(940, 620)
         self.setStyleSheet(STYLESHEET)
@@ -731,36 +869,40 @@ class MainWindow(QMainWindow):
 
         status_bar = QStatusBar()
         self.setStatusBar(status_bar)
-        status_bar.showMessage("Welcome — Please choose a card type to get started.")
+        status_bar.showMessage("Welcome to Alen CardStudio — Please choose a card type to get started.")
 
     def _build_home_page(self) -> QWidget:
-        page = QWidget()
-        page.setObjectName("HomePage")
+        page = _HomeCanvas()
         outer_layout = QVBoxLayout(page)
-        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setContentsMargins(2, 7, 2, 0)
         outer_layout.setSpacing(0)
 
-        # Clean minimal top bar
+        # Clean civic-style top bar
         top_bar = QWidget()
         top_bar.setObjectName("HomeTopBar")
-        top_bar.setFixedHeight(58)
+        top_bar.setFixedHeight(66)
         top_layout = QHBoxLayout(top_bar)
         top_layout.setContentsMargins(28, 0, 28, 0)
-        top_layout.setSpacing(10)
+        top_layout.setSpacing(12)
 
-        brand_icon = QLabel()
-        brand_icon.setPixmap(self._std_icon(QStyle.StandardPixmap.SP_FileDialogDetailedView).pixmap(20, 20))
-        brand_icon.setStyleSheet("background: transparent;")
+        brand_mark = _BrandMark(38)
 
-        brand_title = QLabel("ID Card Studio")
+        brand_col = QVBoxLayout()
+        brand_col.setSpacing(0)
+        brand_col.setContentsMargins(0, 0, 0, 0)
+        brand_title = QLabel("Alen CardStudio")
         brand_title.setObjectName("HomeBrandTitle")
+        brand_sub = QLabel("ID Card Extraction & Print Suite")
+        brand_sub.setObjectName("HomeBrandSub")
+        brand_col.addWidget(brand_title)
+        brand_col.addWidget(brand_sub)
 
         version_chip = QLabel("v1.0")
         version_chip.setObjectName("HomeVersionChip")
         version_chip.setFixedHeight(26)
 
-        top_layout.addWidget(brand_icon)
-        top_layout.addWidget(brand_title)
+        top_layout.addWidget(brand_mark, alignment=Qt.AlignmentFlag.AlignVCenter)
+        top_layout.addLayout(brand_col)
         top_layout.addStretch()
         top_layout.addWidget(version_chip, alignment=Qt.AlignmentFlag.AlignVCenter)
         outer_layout.addWidget(top_bar)
@@ -769,19 +911,25 @@ class MainWindow(QMainWindow):
         body = QWidget()
         body.setObjectName("HomeBody")
         body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(32, 24, 32, 20)
+        body_layout.setContentsMargins(32, 20, 32, 16)
         body_layout.setSpacing(0)
 
         body_layout.addStretch(2)
 
-        # Welcome hero block
+        # Welcome hero block with subtle crimson double-rule accent
+        eyebrow_row = QHBoxLayout()
+        eyebrow_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        eyebrow_row.setSpacing(12)
+        eyebrow_row.addWidget(_CrimsonDoubleRule(62))
         eyebrow = QLabel("WELCOME")
         eyebrow.setObjectName("HomeEyebrow")
         eyebrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        body_layout.addWidget(eyebrow)
+        eyebrow_row.addWidget(eyebrow)
+        eyebrow_row.addWidget(_CrimsonDoubleRule(62))
+        body_layout.addLayout(eyebrow_row)
         body_layout.addSpacing(8)
 
-        hero_title = QLabel("Welcome to ID Card Studio")
+        hero_title = QLabel("Welcome to Alen CardStudio")
         hero_title.setObjectName("HomeHeroTitle")
         hero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         body_layout.addWidget(hero_title)
@@ -794,7 +942,7 @@ class MainWindow(QMainWindow):
         hero_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hero_sub.setWordWrap(True)
         body_layout.addWidget(hero_sub)
-        body_layout.addSpacing(34)
+        body_layout.addSpacing(30)
 
         # Side-by-side option cards
         cards_row = QHBoxLayout()
@@ -836,8 +984,6 @@ class MainWindow(QMainWindow):
             button_text="Open Agri Card  →",
             enabled_action=True,
         )
-        self.agri_option_card.action_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_ArrowForward))
-        self.agri_option_card.action_btn.setIconSize(QSize(15, 15))
         self.agri_option_card.clicked.connect(self.open_agri_card_page)
 
         self.ration_option_card = SelectionCard(
@@ -854,9 +1000,10 @@ class MainWindow(QMainWindow):
 
         body_layout.addStretch(3)
 
-        hint = QLabel("Templates: template/agricuture/  •  template/ration/")
+        # Crisp footer label resting on the dark teal-navy wave banner
+        hint = QLabel("Alen CardStudio  •  Templates: template/agricuture/  |  template/ration/")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setStyleSheet("color: #98A2B3; font-size: 11px; background: transparent;")
+        hint.setStyleSheet("color: #DCE9F5; font-size: 11px; font-weight: 600; background: transparent;")
         body_layout.addWidget(hint)
 
         outer_layout.addWidget(body, stretch=1)

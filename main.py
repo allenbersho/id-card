@@ -1,4 +1,4 @@
-"""Entry point for the Farmer ID Card Generation Software."""
+"""Entry point for Alen CardStudio."""
 
 import sys
 
@@ -9,7 +9,7 @@ from app.main_window import MainWindow
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("ID Card Generator")
+    app.setApplicationName("Alen CardStudio")
     app.setOrganizationName("Alen Net Center")
 
     window = MainWindow()

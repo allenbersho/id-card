@@ -1,6 +1,6 @@
-# Farmer ID Card Generation Software
+# Alen CardStudio
 
-An offline **Python desktop application** built with **PySide6** that extracts farmer details from uploaded Farmer Registration PDF documents and generates personalized Farmer ID cards using predefined templates (`template/agricuture/` and `template/ration/`).
+An offline **Python desktop application** built with **PySide6** that extracts details from uploaded registration PDF documents and generates personalized ID cards using predefined templates (`template/agricuture/` and `template/ration/`).
 
 ## Current Status (v0.1 — Initial UI)
 - Clean PySide6 desktop interface themed after the AgriRecord Farmer ID template.
