@@ -64,6 +64,7 @@ from app.models import FarmerRecord, LandDetail
 from app.paths import (
     AGRI_TEMPLATE_DIR,
     APP_ICON_PATH,
+    APP_LOGO_PATH,
     ASSETS_DIR,
     PROJECT_ROOT,
     RATION_TEMPLATE_DIR,
@@ -98,81 +99,81 @@ QLabel#HeaderSubtitle {
 }
 QWidget#HomePage {
     background-color: #FFFFFF;
-    color: #1A2B6D;
+    color: #084C2E;
 }
 QWidget#HomeBody {
     background: transparent;
 }
 QWidget#HomeTopBar {
-    background-color: rgba(255, 255, 255, 240);
-    border-bottom: 1px solid #C8D5EA;
+    background-color: rgba(255, 255, 255, 242);
+    border-bottom: 1px solid #C9DDD1;
 }
 QLabel#HomeBrandTitle {
-    color: #1A2B6D;
+    color: #084C2E;
     font-size: 18px;
     font-weight: 800;
     background: transparent;
 }
 QLabel#HomeBrandSub {
-    color: #516487;
+    color: #4A6657;
     font-size: 11px;
     font-weight: 600;
     background: transparent;
 }
 QLabel#HomeVersionChip {
-    background-color: #FDF2F2;
-    color: #9E2A2B;
-    border: 1px solid #E8BABA;
+    background-color: #E8F4ED;
+    color: #084C2E;
+    border: 1px solid #B3D4C0;
     border-radius: 10px;
     padding: 3px 10px;
     font-size: 11px;
     font-weight: 700;
 }
 QLabel#HomeEyebrow {
-    color: #9E2A2B;
+    color: #0E6940;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 2px;
     background: transparent;
 }
 QLabel#HomeHeroTitle {
-    color: #1D3E8A;
+    color: #084C2E;
     font-size: 30px;
     font-weight: 800;
     background: transparent;
 }
 QLabel#HomeHeroSubtitle {
-    color: #425678;
+    color: #3E5D4C;
     font-size: 14px;
     background: transparent;
 }
 QFrame#HomeSelectCard {
     background-color: #FFFFFF;
-    border: 1.5px solid #B8C8E2;
+    border: 1.5px solid #BDD6C7;
     border-radius: 14px;
 }
 QFrame#HomeSelectCard:hover {
-    border: 2px solid #1D3E8A;
-    background-color: #FAFCFF;
+    border: 2px solid #084C2E;
+    background-color: #FAFCFB;
 }
 QFrame#HomeSelectCardDisabled {
     background-color: #FFFFFF;
-    border: 1.5px solid #D2DCEB;
+    border: 1.5px solid #D2E1D8;
     border-radius: 14px;
 }
 QFrame#HomeThumbFrame {
-    background-color: #F4F8FC;
-    border: 1px solid #D6E1F0;
+    background-color: #F3F8F5;
+    border: 1px solid #D2E2D8;
     border-radius: 10px;
 }
 QLabel#HomeCardTitle {
-    color: #1A2B6D;
+    color: #084C2E;
     font-size: 18px;
     font-weight: 700;
     background: transparent;
 }
 QLabel#HomeCardDesc {
-    color: #4B5F80;
+    color: #466353;
     font-size: 13px;
     background: transparent;
 }
@@ -188,7 +189,7 @@ QLabel#ReadyBadge {
 QPushButton#HomeActionBtn {
     background-color: qlineargradient(
         x1: 0, y1: 0, x2: 1, y2: 0,
-        stop: 0 #1A2B6D, stop: 1 #23509E
+        stop: 0 #063D25, stop: 1 #0F7045
     );
     color: #FFFFFF;
     border: none;
@@ -200,13 +201,13 @@ QPushButton#HomeActionBtn {
 QPushButton#HomeActionBtn:hover {
     background-color: qlineargradient(
         x1: 0, y1: 0, x2: 1, y2: 0,
-        stop: 0 #0A4A6B, stop: 1 #137A9C
+        stop: 0 #0A5233, stop: 1 #168A56
     );
 }
 QPushButton#HomeDisabledBtn {
-    background-color: #F1F5FA;
-    color: #8B9BB4;
-    border: 1px solid #D6E0EE;
+    background-color: #EFF4F1;
+    color: #849B8E;
+    border: 1px solid #D2E0D8;
     border-radius: 8px;
     padding: 10px 16px;
     font-size: 13px;
@@ -535,7 +536,7 @@ def _make_placeholder_pixmap(title: str, subtitle: str, bg_hex: str, accent_hex:
 
 
 class _HomeCanvas(QWidget):
-    """Custom-painted white/royal-blue/teal-wave backdrop inspired by the chosen theme."""
+    """Custom-painted white/emerald/forest-green wave backdrop for the Home screen."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -547,15 +548,15 @@ class _HomeCanvas(QWidget):
         w = float(self.width())
         h = float(self.height())
 
-        # Base crisp white -> very soft ice-blue gradient
+        # Base crisp white -> soft mint-green gradient
         bg = QLinearGradient(0, 0, 0, h)
         bg.setColorAt(0.0, QColor("#FFFFFF"))
-        bg.setColorAt(0.72, QColor("#F5F9FD"))
-        bg.setColorAt(1.0, QColor("#EAF2FA"))
+        bg.setColorAt(0.72, QColor("#F3F9F5"))
+        bg.setColorAt(1.0, QColor("#E6F2EB"))
         painter.fillRect(self.rect(), bg)
 
         # Faint flowing watermark curves across the light canvas
-        wave_pen = QPen(QColor(186, 206, 232, 65), 1.2)
+        wave_pen = QPen(QColor(170, 206, 184, 70), 1.2)
         painter.setPen(wave_pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         for i in range(6):
@@ -565,11 +566,11 @@ class _HomeCanvas(QWidget):
             path.cubicTo(w * 0.28, y_base - 24, w * 0.68, y_base + 24, w, y_base - 6)
             painter.drawPath(path)
 
-        # Bottom layered teal-navy decorative wave banner (matching reference theme)
+        # Bottom layered forest-green decorative wave banner
         wave_h = min(92.0, max(64.0, h * 0.115))
         y_top = h - wave_h
 
-        # Back lighter teal ribbon
+        # Back lighter emerald ribbon
         back_wave = QPainterPath()
         back_wave.moveTo(0, y_top + 10)
         back_wave.cubicTo(w * 0.30, y_top + 48, w * 0.66, y_top - 12, w, y_top + 14)
@@ -577,12 +578,12 @@ class _HomeCanvas(QWidget):
         back_wave.lineTo(0, h)
         back_wave.closeSubpath()
         grad_back = QLinearGradient(0, y_top, w, h)
-        grad_back.setColorAt(0.0, QColor("#0B4F6C"))
-        grad_back.setColorAt(0.55, QColor("#137A9C"))
-        grad_back.setColorAt(1.0, QColor("#0B3B5E"))
+        grad_back.setColorAt(0.0, QColor("#0B5E39"))
+        grad_back.setColorAt(0.55, QColor("#158553"))
+        grad_back.setColorAt(1.0, QColor("#0A4D2E"))
         painter.fillPath(back_wave, grad_back)
 
-        # Front deep navy-teal wave
+        # Front deep forest-green wave
         front_wave = QPainterPath()
         front_wave.moveTo(0, y_top + 26)
         front_wave.cubicTo(w * 0.36, y_top + 60, w * 0.68, y_top + 8, w, y_top + 30)
@@ -590,19 +591,19 @@ class _HomeCanvas(QWidget):
         front_wave.lineTo(0, h)
         front_wave.closeSubpath()
         grad_front = QLinearGradient(0, y_top + 10, w, h)
-        grad_front.setColorAt(0.0, QColor("#041F35"))
-        grad_front.setColorAt(0.45, QColor("#08415F"))
-        grad_front.setColorAt(1.0, QColor("#03192B"))
+        grad_front.setColorAt(0.0, QColor("#042617"))
+        grad_front.setColorAt(0.45, QColor("#084C2E"))
+        grad_front.setColorAt(1.0, QColor("#031E12"))
         painter.fillPath(front_wave, grad_front)
 
-        # Crisp top deep-navy accent bar & subtle side frame border
+        # Crisp top deep-green accent bar & subtle side frame border
         top_grad = QLinearGradient(0, 0, w, 0)
-        top_grad.setColorAt(0.0, QColor("#05223C"))
-        top_grad.setColorAt(0.5, QColor("#1A3B7A"))
-        top_grad.setColorAt(1.0, QColor("#05223C"))
+        top_grad.setColorAt(0.0, QColor("#042818"))
+        top_grad.setColorAt(0.5, QColor("#0E6940"))
+        top_grad.setColorAt(1.0, QColor("#042818"))
         painter.fillRect(0, 0, int(w), 7, top_grad)
 
-        frame_pen = QPen(QColor("#083358"), 3)
+        frame_pen = QPen(QColor("#074328"), 3)
         painter.setPen(frame_pen)
         painter.drawLine(0, 0, 0, int(h))
         painter.drawLine(int(w) - 1, 0, int(w) - 1, int(h))
@@ -610,7 +611,7 @@ class _HomeCanvas(QWidget):
 
 
 class _CrimsonDoubleRule(QWidget):
-    """Subtle horizontal crimson double-rule ornament flanking the welcome eyebrow."""
+    """Subtle horizontal emerald double-rule ornament flanking the welcome eyebrow."""
 
     def __init__(self, width: int = 58, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -619,7 +620,7 @@ class _CrimsonDoubleRule(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
-        p.setPen(QPen(QColor("#9E2A2B"), 1.3))
+        p.setPen(QPen(QColor("#0E6940"), 1.3))
         p.drawLine(0, 2, self.width(), 2)
         p.drawLine(0, 6, self.width(), 6)
         p.end()
@@ -898,12 +899,13 @@ class MainWindow(QMainWindow):
         top_layout.setContentsMargins(28, 0, 28, 0)
         top_layout.setSpacing(12)
 
-        if APP_ICON_PATH.exists():
+        logo_source = APP_LOGO_PATH if APP_LOGO_PATH.exists() else APP_ICON_PATH
+        if logo_source.exists():
             logo_label = QLabel()
             logo_label.setStyleSheet("background: transparent;")
-            logo_pm = QPixmap(str(APP_ICON_PATH))
+            logo_pm = QPixmap(str(logo_source))
             logo_label.setPixmap(
-                logo_pm.scaled(42, 42, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                logo_pm.scaled(44, 44, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             )
             top_layout.addWidget(logo_label, alignment=Qt.AlignmentFlag.AlignVCenter)
         else:
