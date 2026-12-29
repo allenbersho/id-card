@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont, QPixmap
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont, QImage, QPixmap
 from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -31,11 +32,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.card_generator import CardDimensions, export_card_as_png, export_cards_as_pdf
 from app.models import FamilyMember, RationRecord
+from app.ration_card_generator import generate_ration_cards
 from app.ration_extractor import TAMIL_FONT_FAMILY, extract_ration_record, validate_ration_record
 
 MEMBER_COLUMNS = ["பெயர் (Name)", "பாலினம் (Gender)", "பிறந்த தேதி (DOB)", "உறவுமுறை (Relation)"]
 SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+
+def _pil_to_qpixmap(pil_img) -> QPixmap:
+    rgb = pil_img.convert("RGB")
+    data = rgb.tobytes("raw", "RGB")
+    qimg = QImage(data, rgb.width, rgb.height, rgb.width * 3, QImage.Format.Format_RGB888)
+    return QPixmap.fromImage(qimg.copy())
 
 
 def _format_size(size_bytes: int) -> str:
@@ -130,6 +140,9 @@ class RationCardPage(QWidget):
         self.uploaded_files: list[Path] = []
         self.records: dict[Path, RationRecord] = {}
         self._manual_record = RationRecord(source_pdf="")
+        self._generated_front = None
+        self._generated_back = None
+        self._card_dims = CardDimensions(width=85.6, height=54.0, unit="mm", dpi=300)
         self._loading_form = False
         self._worker: RationExtractionWorker | None = None
         self._spinner_idx = 0
@@ -262,10 +275,16 @@ class RationCardPage(QWidget):
             "Ration Details (Editable)",
         )
         self.tabs.addTab(
+            self._build_preview_tab(),
+            self._std_icon(QStyle.StandardPixmap.SP_DesktopIcon),
+            "Generated Ration Card",
+        )
+        self.tabs.addTab(
             self._build_raw_text_tab(),
             self._std_icon(QStyle.StandardPixmap.SP_FileDialogContentsView),
             "Raw Extracted Text",
         )
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         right_layout.addWidget(self.tabs, stretch=1)
 
         splitter.addWidget(right)
@@ -436,6 +455,14 @@ class RationCardPage(QWidget):
         qr_layout.addWidget(self.qr_preview_label)
         layout.addWidget(qr_group)
 
+        gen_row = QHBoxLayout()
+        gen_row.addStretch()
+        self.generate_card_btn = QPushButton("Generate & View Ration Card")
+        self.generate_card_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogApplyButton))
+        self.generate_card_btn.clicked.connect(lambda: self._render_card(switch_tab=True))
+        gen_row.addWidget(self.generate_card_btn)
+        layout.addLayout(gen_row)
+
         layout.addStretch()
 
         # Connect auto-sync listeners
@@ -471,6 +498,108 @@ class RationCardPage(QWidget):
         edit.setFont(self._tamil_font)
         edit.setPlaceholderText(placeholder)
         return edit
+
+    def _build_preview_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { border: none; background-color: #FFFFFF; }")
+
+        tab = QWidget()
+        tab.setStyleSheet("background-color: #FFFFFF;")
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        bar = QHBoxLayout()
+        self.preview_info = QLabel("Upload a PDF or type details, then view your generated Ration Card here.")
+        self.preview_info.setStyleSheet("color: #4A6657; font-size: 12px;")
+
+        save_front_btn = QPushButton("Save Front PNG")
+        save_front_btn.setObjectName("SecondaryButton")
+        save_front_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogSaveButton))
+        save_front_btn.clicked.connect(lambda: self._export_png("front"))
+
+        save_back_btn = QPushButton("Save Back PNG")
+        save_back_btn.setObjectName("SecondaryButton")
+        save_back_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogSaveButton))
+        save_back_btn.clicked.connect(lambda: self._export_png("back"))
+
+        save_pdf_btn = QPushButton("Export Print PDF")
+        save_pdf_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DriveFDIcon))
+        save_pdf_btn.clicked.connect(self._export_pdf)
+
+        bar.addWidget(self.preview_info, stretch=1)
+        bar.addWidget(save_front_btn)
+        bar.addWidget(save_back_btn)
+        bar.addWidget(save_pdf_btn)
+        layout.addLayout(bar)
+
+        front_title = QLabel("Ration Card — Front")
+        front_title.setStyleSheet("font-weight: 700; color: #084C2E; font-size: 14px;")
+        self.front_preview = QLabel()
+        self.front_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.front_preview.setStyleSheet("border: 1px solid #C9DDD1; border-radius: 6px; padding: 4px; background: #FAFDFB;")
+
+        back_title = QLabel("Ration Card — Back")
+        back_title.setStyleSheet("font-weight: 700; color: #084C2E; font-size: 14px;")
+        self.back_preview = QLabel()
+        self.back_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.back_preview.setStyleSheet("border: 1px solid #C9DDD1; border-radius: 6px; padding: 4px; background: #FAFDFB;")
+
+        layout.addWidget(front_title)
+        layout.addWidget(self.front_preview)
+        layout.addWidget(back_title)
+        layout.addWidget(self.back_preview)
+        layout.addStretch()
+
+        scroll.setWidget(tab)
+        return scroll
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index == 1:
+            self._render_card(switch_tab=False)
+
+    def _render_card(self, switch_tab: bool = True) -> None:
+        self._sync_form_to_record()
+        rec = self._active_record()
+        front_img, back_img = generate_ration_cards(rec, dims=self._card_dims)
+        self._generated_front = front_img
+        self._generated_back = back_img
+
+        self.front_preview.setPixmap(
+            _pil_to_qpixmap(front_img).scaled(700, 440, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        )
+        self.back_preview.setPixmap(
+            _pil_to_qpixmap(back_img).scaled(700, 440, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        )
+        label = rec.head_name.strip() or rec.ufc_number.strip() or "Manual Entry"
+        self.preview_info.setText(f"Live preview: {label}  ({front_img.width}×{front_img.height} px @ {self._card_dims.dpi} DPI)")
+        if switch_tab:
+            self.tabs.setCurrentIndex(1)
+
+    def _export_png(self, side: str) -> None:
+        self._render_card(switch_tab=False)
+        img = self._generated_front if side == "front" else self._generated_back
+        if img is None:
+            return
+        rec = self._active_record()
+        base = (rec.ufc_number or rec.card_number or "ration_card").strip().replace(" ", "_")
+        out_path, _ = QFileDialog.getSaveFileName(self, f"Save {side.title()} PNG", f"{base}_{side}.png", "PNG Image (*.png)")
+        if out_path:
+            export_card_as_png(img, out_path, self._card_dims)
+            self.status_message.emit(f"Saved {side} Ration Card PNG to {out_path}")
+
+    def _export_pdf(self) -> None:
+        self._render_card(switch_tab=False)
+        if self._generated_front is None or self._generated_back is None:
+            return
+        rec = self._active_record()
+        base = (rec.ufc_number or rec.card_number or "ration_card").strip().replace(" ", "_")
+        out_path, _ = QFileDialog.getSaveFileName(self, "Export Print-Ready PDF", f"{base}_ration_card.pdf", "PDF File (*.pdf)")
+        if out_path:
+            export_cards_as_pdf(self._generated_front, self._generated_back, out_path, dims=self._card_dims)
+            QMessageBox.information(self, "PDF Exported", f"Print-ready Ration Card PDF saved to:\n\n{out_path}")
+            self.status_message.emit(f"Exported Ration Card PDF to {out_path}")
 
     def _build_raw_text_tab(self) -> QWidget:
         tab = QWidget()
