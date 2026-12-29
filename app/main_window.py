@@ -263,6 +263,26 @@ QProgressBar#ExtractProgress::chunk {
     );
     border-radius: 6px;
 }
+QFrame#PreviewStatusBar {
+    background-color: #EAF5EE;
+    border: 1px solid #B6D8C2;
+    border-radius: 6px;
+}
+QFrame#PreviewStatusBarDone {
+    background-color: #F4F9F6;
+    border: 1px solid #D5E6DC;
+    border-radius: 6px;
+}
+QProgressBar#PreviewLoader {
+    background-color: #D6E7DC;
+    border: none;
+    border-radius: 4px;
+    height: 6px;
+}
+QProgressBar#PreviewLoader::chunk {
+    background-color: #084C2E;
+    border-radius: 4px;
+}
 QLabel#WarningBox {
     background-color: #FFF8E1;
     color: #7A4F01;
@@ -363,8 +383,18 @@ QStatusBar {
 """
 
 
-def _pil_to_qpixmap(pil_img) -> QPixmap:
-    """Convert a Pillow RGB or RGBA Image into a QPixmap."""
+def _pil_to_qpixmap(pil_img, preview_bg: bool = False) -> QPixmap:
+    """Convert a Pillow RGB or RGBA Image into a QPixmap.
+
+    When preview_bg is True and the image has an alpha channel (rounded corners / bleed),
+    composite it over a subtle light neutral mat so the card edges are clearly visible.
+    """
+    if preview_bg and pil_img.mode == "RGBA":
+        from PIL import Image as _PILImage
+
+        bg = _PILImage.new("RGBA", pil_img.size, (226, 232, 228, 255))
+        bg.alpha_composite(pil_img)
+        pil_img = bg.convert("RGB")
     if pil_img.mode == "RGBA":
         data = pil_img.tobytes("raw", "RGBA")
         qimg = QImage(data, pil_img.width, pil_img.height, pil_img.width * 4, QImage.Format.Format_RGBA8888)
@@ -373,6 +403,70 @@ def _pil_to_qpixmap(pil_img) -> QPixmap:
     data = rgb.tobytes("raw", "RGB")
     qimg = QImage(data, rgb.width, rgb.height, rgb.width * 3, QImage.Format.Format_RGB888)
     return QPixmap.fromImage(qimg.copy())
+
+
+def _add_preview_bleed_guide(pil_img, dims: CardDimensions):
+    """Return a copy of the card image with a subtle dashed trim guide when bleed > 0."""
+    bleed = dims.bleed_px
+    if bleed <= 0:
+        return pil_img
+    from PIL import ImageDraw as _ImageDraw
+
+    copy_img = pil_img.copy()
+    draw = _ImageDraw.Draw(copy_img)
+    x1, y1 = bleed, bleed
+    x2, y2 = copy_img.width - bleed - 1, copy_img.height - bleed - 1
+    dash_color = (180, 70, 70, 200) if copy_img.mode == "RGBA" else (180, 70, 70)
+    dash = 10
+    for x in range(x1, x2, dash * 2):
+        draw.line((x, y1, min(x + dash, x2), y1), fill=dash_color, width=max(1, round(dims.dpi / 150)))
+        draw.line((x, y2, min(x + dash, x2), y2), fill=dash_color, width=max(1, round(dims.dpi / 150)))
+    for y in range(y1, y2, dash * 2):
+        draw.line((x1, y, x1, min(y + dash, y2)), fill=dash_color, width=max(1, round(dims.dpi / 150)))
+        draw.line((x2, y, x2, min(y + dash, y2)), fill=dash_color, width=max(1, round(dims.dpi / 150)))
+    return copy_img
+
+
+def _copy_record(rec: FarmerRecord) -> FarmerRecord:
+    """Create a thread-safe snapshot copy of a FarmerRecord for background rendering."""
+    return FarmerRecord(
+        source_pdf=rec.source_pdf,
+        name=rec.name,
+        gender=rec.gender,
+        dob=rec.dob,
+        mobile=rec.mobile,
+        aadhaar=rec.aadhaar,
+        farmer_id=rec.farmer_id,
+        address=rec.address,
+        land_details=[
+            LandDetail(d.district, d.sub_dist, d.village, d.khata, d.khasra, d.area)
+            for d in rec.land_details
+        ],
+        raw_text=rec.raw_text,
+        extraction_method=rec.extraction_method,
+        warnings=list(rec.warnings),
+        extracted=rec.extracted,
+    )
+
+
+class PreviewRenderWorker(QThread):
+    """Background worker that renders high-res Front & Back cards without blocking the UI."""
+
+    rendered = Signal(int, object, object, object)  # (seq, dims, front_img, back_img)
+
+    def __init__(self, seq: int, record: FarmerRecord, dims: CardDimensions, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.seq = seq
+        self.record = record
+        self.dims = dims
+
+    def run(self) -> None:
+        front_img, back_img = generate_id_cards(
+            self.record,
+            dims=self.dims,
+            keep_alpha=(self.dims.corner_radius_mm > 0 or self.dims.bleed_mm > 0),
+        )
+        self.rendered.emit(self.seq, self.dims, front_img, back_img)
 
 
 def _find_asset_image(stem: str) -> Path | None:
@@ -610,7 +704,15 @@ class MainWindow(QMainWindow):
         self._live_preview_timer = QTimer(self)
         self._live_preview_timer.setSingleShot(True)
         self._live_preview_timer.setInterval(200)
-        self._live_preview_timer.timeout.connect(lambda: self._render_current_card(switch_tab=False))
+        self._live_preview_timer.timeout.connect(lambda: self._render_current_card(switch_tab=False, async_render=True))
+
+        self._preview_worker: PreviewRenderWorker | None = None
+        self._preview_seq = 0
+        self._preview_pending = False
+        self._preview_spinner_idx = 0
+        self._preview_spinner_timer = QTimer(self)
+        self._preview_spinner_timer.setInterval(90)
+        self._preview_spinner_timer.timeout.connect(self._tick_preview_spinner)
 
         self._build_ui()
         self._load_template_previews()
@@ -1172,10 +1274,11 @@ class MainWindow(QMainWindow):
 
         self.lock_ratio_cb = QCheckBox("Lock aspect ratio")
         self.lock_ratio_cb.setChecked(True)
+        self.lock_ratio_cb.toggled.connect(self._on_lock_ratio_toggled)
 
         self.apply_dims_btn = QPushButton("Apply & Re-render")
         self.apply_dims_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogApplyButton))
-        self.apply_dims_btn.clicked.connect(lambda: self._render_current_card(switch_tab=False))
+        self.apply_dims_btn.clicked.connect(lambda: self._render_current_card(switch_tab=False, async_render=True))
 
         self.dims_summary_label = QLabel("")
         self.dims_summary_label.setStyleSheet("color: #084C2E; font-weight: 600; font-size: 12px;")
@@ -1203,6 +1306,26 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(dims_group)
         self._update_dims_summary()
+
+        # Live preview loading bar / status indicator
+        self.preview_status_frame = QFrame()
+        self.preview_status_frame.setObjectName("PreviewStatusBarDone")
+        status_layout = QVBoxLayout(self.preview_status_frame)
+        status_layout.setContentsMargins(12, 7, 12, 7)
+        status_layout.setSpacing(4)
+
+        self.preview_status_label = QLabel("Ready — adjust any dimension or field to update the live preview.")
+        self.preview_status_label.setStyleSheet("color: #2E5A40; font-size: 12px; font-weight: 600; background: transparent;")
+
+        self.preview_loader = QProgressBar()
+        self.preview_loader.setObjectName("PreviewLoader")
+        self.preview_loader.setRange(0, 0)  # Indeterminate smooth loading bar
+        self.preview_loader.setTextVisible(False)
+        self.preview_loader.hide()
+
+        status_layout.addWidget(self.preview_status_label)
+        status_layout.addWidget(self.preview_loader)
+        layout.addWidget(self.preview_status_frame)
 
         # Export actions row
         export_bar = QHBoxLayout()
@@ -1294,15 +1417,32 @@ class MainWindow(QMainWindow):
             + (f"  (+{dims.bleed_mm:.1f} mm bleed)" if dims.bleed_mm > 0 else "")
         )
 
+    @staticmethod
+    def _decimals_for_unit(unit: str) -> int:
+        if unit == "px":
+            return 0
+        if unit == "in":
+            return 4
+        if unit == "cm":
+            return 3
+        return 2  # mm
+
+    def _on_lock_ratio_toggled(self, checked: bool) -> None:
+        if checked:
+            h = self.height_spin.value()
+            if h > 0:
+                self._aspect_ratio = self.width_spin.value() / h
+
     def _on_preset_changed(self, index: int) -> None:
         if index < 0 or index >= len(CARD_PRESETS):
             return
         _, w, h, unit, dpi = CARD_PRESETS[index]
+        decimals = self._decimals_for_unit(unit)
         self._updating_dims = True
         try:
             self.unit_combo.setCurrentText(unit)
-            self.width_spin.setDecimals(0 if unit == "px" else 2)
-            self.height_spin.setDecimals(0 if unit == "px" else 2)
+            self.width_spin.setDecimals(decimals)
+            self.height_spin.setDecimals(decimals)
             self.width_spin.setValue(w)
             self.height_spin.setValue(h)
             self.dpi_spin.setValue(dpi)
@@ -1310,11 +1450,11 @@ class MainWindow(QMainWindow):
         finally:
             self._updating_dims = False
         self._update_dims_summary()
+        self._schedule_dims_preview_refresh()
 
     def _on_unit_changed(self, new_unit: str) -> None:
         if self._updating_dims:
             return
-        # Convert current mm dimensions cleanly to the newly selected unit
         mm_w = self._current_dims.width_mm
         mm_h = self._current_dims.height_mm
         dpi = int(self.dpi_spin.value())
@@ -1328,16 +1468,18 @@ class MainWindow(QMainWindow):
             w = (mm_w / 25.4) * dpi
             h = (mm_h / 25.4) * dpi
 
+        decimals = self._decimals_for_unit(new_unit)
         self._updating_dims = True
         try:
-            self.width_spin.setDecimals(0 if new_unit == "px" else 2)
-            self.height_spin.setDecimals(0 if new_unit == "px" else 2)
+            self.width_spin.setDecimals(decimals)
+            self.height_spin.setDecimals(decimals)
             self.width_spin.setValue(w)
             self.height_spin.setValue(h)
             self.preset_combo.setCurrentIndex(len(CARD_PRESETS))  # Custom
         finally:
             self._updating_dims = False
         self._update_dims_summary()
+        self._schedule_dims_preview_refresh()
 
     def _on_width_changed(self, new_w: float) -> None:
         if self._updating_dims:
@@ -1345,11 +1487,12 @@ class MainWindow(QMainWindow):
         self._updating_dims = True
         try:
             if self.lock_ratio_cb.isChecked() and self._aspect_ratio > 0:
-                self.height_spin.setValue(max(1.0, new_w / self._aspect_ratio))
+                self.height_spin.setValue(max(0.1, new_w / self._aspect_ratio))
             self.preset_combo.setCurrentIndex(len(CARD_PRESETS))  # Custom
         finally:
             self._updating_dims = False
         self._update_dims_summary()
+        self._schedule_dims_preview_refresh()
 
     def _on_height_changed(self, new_h: float) -> None:
         if self._updating_dims:
@@ -1357,16 +1500,51 @@ class MainWindow(QMainWindow):
         self._updating_dims = True
         try:
             if self.lock_ratio_cb.isChecked() and self._aspect_ratio > 0:
-                self.width_spin.setValue(max(1.0, new_h * self._aspect_ratio))
+                self.width_spin.setValue(max(0.1, new_h * self._aspect_ratio))
             self.preset_combo.setCurrentIndex(len(CARD_PRESETS))  # Custom
         finally:
             self._updating_dims = False
         self._update_dims_summary()
+        self._schedule_dims_preview_refresh()
 
     def _on_dim_param_changed(self, *args) -> None:
         if self._updating_dims:
             return
         self._update_dims_summary()
+        self._schedule_dims_preview_refresh()
+
+    def _schedule_dims_preview_refresh(self) -> None:
+        """Auto-refresh the preview with a loading indicator whenever dimensions change."""
+        if self.tabs.currentIndex() == 1:
+            self._show_preview_loading("Dimensions changed — preparing live preview...")
+            self._live_preview_timer.start()
+
+    def _tick_preview_spinner(self) -> None:
+        self._preview_spinner_idx = (self._preview_spinner_idx + 1) % len(SPINNER_FRAMES)
+        frame = SPINNER_FRAMES[self._preview_spinner_idx]
+        ow, oh = self._current_dims.output_pixel_size
+        self.preview_status_label.setText(
+            f"{frame}  Rendering live preview ({ow} × {oh} px @ {self._current_dims.dpi} DPI)..."
+        )
+
+    def _show_preview_loading(self, message: str) -> None:
+        self.preview_status_frame.setObjectName("PreviewStatusBar")
+        self.preview_status_frame.style().unpolish(self.preview_status_frame)
+        self.preview_status_frame.style().polish(self.preview_status_frame)
+        self.preview_status_label.setText(message)
+        self.preview_loader.show()
+        self.apply_dims_btn.setEnabled(False)
+        if not self._preview_spinner_timer.isActive():
+            self._preview_spinner_timer.start()
+
+    def _hide_preview_loading(self, message: str) -> None:
+        self._preview_spinner_timer.stop()
+        self.preview_loader.hide()
+        self.apply_dims_btn.setEnabled(True)
+        self.preview_status_frame.setObjectName("PreviewStatusBarDone")
+        self.preview_status_frame.style().unpolish(self.preview_status_frame)
+        self.preview_status_frame.style().polish(self.preview_status_frame)
+        self.preview_status_label.setText(message)
 
     def _active_record(self) -> FarmerRecord:
         """Return the selected PDF's record, or the manual-entry record when no PDF is uploaded."""
@@ -1391,31 +1569,73 @@ class MainWindow(QMainWindow):
             or record.land_details
         )
 
-    def _render_current_card(self, switch_tab: bool = True) -> None:
-        self._sync_form_to_record(schedule_preview=False)
+    def _apply_rendered_cards(self, dims: CardDimensions, front_img, back_img) -> None:
+        self._generated_front = front_img
+        self._generated_back = back_img
+
+        preview_front = _add_preview_bleed_guide(front_img, dims)
+        preview_back = _add_preview_bleed_guide(back_img, dims)
+        self._set_preview_pixmaps(
+            _pil_to_qpixmap(preview_front, preview_bg=True),
+            _pil_to_qpixmap(preview_back, preview_bg=True),
+        )
+
+        record = self._active_record()
         path = self._current_pdf()
+        has_content = self._has_any_details(record) or path is not None
+        self.save_front_btn.setEnabled(has_content)
+        self.save_back_btn.setEnabled(has_content)
+        self.save_pdf_btn.setEnabled(has_content)
+
+        label_name = record.name.strip() or (path.name if path else "Manual Entry")
+        ow, oh = dims.output_pixel_size
+        extras = []
+        if dims.corner_radius_mm > 0:
+            extras.append(f"radius {dims.corner_radius_mm:.1f} mm")
+        if dims.bleed_mm > 0:
+            extras.append(f"bleed {dims.bleed_mm:.1f} mm")
+        extra_str = f"  •  {', '.join(extras)}" if extras else ""
+        self.preview_info_label.setText(f"Live preview: {label_name}  ({ow}×{oh} px @ {dims.dpi} DPI)")
+        self._hide_preview_loading(f"✓  Preview updated — {ow} × {oh} px @ {dims.dpi} DPI{extra_str}")
+
+    def _on_preview_rendered(self, seq: int, dims: CardDimensions, front_img, back_img) -> None:
+        if seq == self._preview_seq:
+            self._apply_rendered_cards(dims, front_img, back_img)
+        if self._preview_pending:
+            self._preview_pending = False
+            self._render_current_card(switch_tab=False, async_render=True)
+
+    def _render_current_card(self, switch_tab: bool = True, async_render: bool = False) -> None:
+        self._sync_form_to_record(schedule_preview=False)
         record = self._active_record()
         dims = self._read_dimensions()
         self._current_dims = dims
         self._update_dims_summary()
 
-        front_img, back_img = generate_id_cards(record, dims=dims, keep_alpha=(dims.corner_radius_mm > 0))
-        self._generated_front = front_img
-        self._generated_back = back_img
-
-        self._set_preview_pixmaps(_pil_to_qpixmap(front_img), _pil_to_qpixmap(back_img))
-        has_content = self._has_any_details(record) or path is not None
-        self.save_front_btn.setEnabled(has_content)
-        self.save_back_btn.setEnabled(has_content)
-        self.save_pdf_btn.setEnabled(has_content)
-        label_name = record.name.strip() or (path.name if path else "Manual Entry")
-        ow, oh = dims.output_pixel_size
-        self.preview_info_label.setText(f"Live preview: {label_name}  ({ow}×{oh} px @ {dims.dpi} DPI)")
         if switch_tab:
             self.tabs.setCurrentIndex(1)
 
+        if async_render:
+            if self._preview_worker and self._preview_worker.isRunning():
+                self._preview_pending = True
+                return
+            self._preview_seq += 1
+            ow, oh = dims.output_pixel_size
+            self._show_preview_loading(f"Rendering live preview ({ow} × {oh} px @ {dims.dpi} DPI)...")
+            self._preview_worker = PreviewRenderWorker(self._preview_seq, _copy_record(record), dims, self)
+            self._preview_worker.rendered.connect(self._on_preview_rendered)
+            self._preview_worker.start()
+            return
+
+        front_img, back_img = generate_id_cards(
+            record,
+            dims=dims,
+            keep_alpha=(dims.corner_radius_mm > 0 or dims.bleed_mm > 0),
+        )
+        self._apply_rendered_cards(dims, front_img, back_img)
+
     def generate_and_show_card(self) -> None:
-        self._render_current_card(switch_tab=True)
+        self._render_current_card(switch_tab=True, async_render=True)
         self.statusBar().showMessage("ID card generated from current form details and card dimensions.")
 
     def _export_card_png(self, side: str) -> None:
