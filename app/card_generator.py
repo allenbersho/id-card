@@ -13,11 +13,12 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from app.models import FarmerRecord
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-TEMPLATE_DIR = PROJECT_ROOT / "template"
-AGRI_TEMPLATE_DIR = TEMPLATE_DIR / "agricuture"
-RATION_TEMPLATE_DIR = TEMPLATE_DIR / "ration"
+from app.paths import (
+    AGRI_TEMPLATE_DIR,
+    PROJECT_ROOT,
+    RATION_TEMPLATE_DIR,
+    TEMPLATE_DIR,
+)
 
 FRONT_TEMPLATE = AGRI_TEMPLATE_DIR / "front.jpeg"
 BACK_TEMPLATE = AGRI_TEMPLATE_DIR / "back.jpeg"

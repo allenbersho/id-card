@@ -10,6 +10,7 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDropEvent,
     QFont,
+    QIcon,
     QImage,
     QLinearGradient,
     QPainter,
@@ -60,12 +61,14 @@ from app.card_generator import (
 )
 from app.extractor import extract_farmer_record, validate_record
 from app.models import FarmerRecord, LandDetail
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-TEMPLATE_DIR = PROJECT_ROOT / "template"
-AGRI_TEMPLATE_DIR = TEMPLATE_DIR / "agricuture"
-RATION_TEMPLATE_DIR = TEMPLATE_DIR / "ration"
-ASSETS_DIR = PROJECT_ROOT / "assets"
+from app.paths import (
+    AGRI_TEMPLATE_DIR,
+    APP_ICON_PATH,
+    ASSETS_DIR,
+    PROJECT_ROOT,
+    RATION_TEMPLATE_DIR,
+    TEMPLATE_DIR,
+)
 
 LAND_COLUMNS = ["District", "Sub Dist", "Village", "Khata", "Khasra", "Area"]
 SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -814,6 +817,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Alen CardStudio")
+        if APP_ICON_PATH.exists():
+            self.setWindowIcon(QIcon(str(APP_ICON_PATH)))
         self.resize(1180, 760)
         self.setMinimumSize(940, 620)
         self.setStyleSheet(STYLESHEET)
@@ -885,7 +890,17 @@ class MainWindow(QMainWindow):
         top_layout.setContentsMargins(28, 0, 28, 0)
         top_layout.setSpacing(12)
 
-        brand_mark = _BrandMark(38)
+        if APP_ICON_PATH.exists():
+            logo_label = QLabel()
+            logo_label.setStyleSheet("background: transparent;")
+            logo_pm = QPixmap(str(APP_ICON_PATH))
+            logo_label.setPixmap(
+                logo_pm.scaled(42, 42, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+            top_layout.addWidget(logo_label, alignment=Qt.AlignmentFlag.AlignVCenter)
+        else:
+            brand_mark = _BrandMark(38)
+            top_layout.addWidget(brand_mark, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         brand_col = QVBoxLayout()
         brand_col.setSpacing(0)
@@ -901,7 +916,6 @@ class MainWindow(QMainWindow):
         version_chip.setObjectName("HomeVersionChip")
         version_chip.setFixedHeight(26)
 
-        top_layout.addWidget(brand_mark, alignment=Qt.AlignmentFlag.AlignVCenter)
         top_layout.addLayout(brand_col)
         top_layout.addStretch()
         top_layout.addWidget(version_chip, alignment=Qt.AlignmentFlag.AlignVCenter)
