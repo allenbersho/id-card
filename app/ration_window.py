@@ -7,6 +7,9 @@ from pathlib import Path
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont, QImage, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -22,6 +25,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QSplitter,
     QStyle,
     QTableWidget,
@@ -32,7 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.card_generator import CardDimensions, export_card_as_png, export_cards_as_pdf
+from app.card_generator import CARD_PRESETS, CardDimensions, export_card_as_png, export_cards_as_pdf
 from app.models import FamilyMember, RationRecord
 from app.ration_card_generator import generate_ration_cards
 from app.ration_extractor import TAMIL_FONT_FAMILY, extract_ration_record, validate_ration_record
@@ -41,11 +45,43 @@ MEMBER_COLUMNS = ["பெயர் (Name)", "பாலினம் (Gender)", "�
 SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
 
-def _pil_to_qpixmap(pil_img) -> QPixmap:
+def _pil_to_qpixmap(pil_img, preview_bg: bool = False) -> QPixmap:
+    if preview_bg and pil_img.mode == "RGBA":
+        from PIL import Image as _PILImage
+
+        bg = _PILImage.new("RGBA", pil_img.size, (226, 232, 228, 255))
+        bg.alpha_composite(pil_img)
+        pil_img = bg.convert("RGB")
+    if pil_img.mode == "RGBA":
+        data = pil_img.tobytes("raw", "RGBA")
+        qimg = QImage(data, pil_img.width, pil_img.height, pil_img.width * 4, QImage.Format.Format_RGBA8888)
+        return QPixmap.fromImage(qimg.copy())
     rgb = pil_img.convert("RGB")
     data = rgb.tobytes("raw", "RGB")
     qimg = QImage(data, rgb.width, rgb.height, rgb.width * 3, QImage.Format.Format_RGB888)
     return QPixmap.fromImage(qimg.copy())
+
+
+def _add_preview_bleed_guide(pil_img, dims: CardDimensions):
+    bleed = dims.bleed_px
+    if bleed <= 0:
+        return pil_img
+    from PIL import ImageDraw as _ImageDraw
+
+    copy_img = pil_img.copy()
+    draw = _ImageDraw.Draw(copy_img)
+    x1, y1 = bleed, bleed
+    x2, y2 = copy_img.width - bleed - 1, copy_img.height - bleed - 1
+    dash_color = (180, 70, 70, 200) if copy_img.mode == "RGBA" else (180, 70, 70)
+    dash = 10
+    w = max(1, round(dims.dpi / 150))
+    for x in range(x1, x2, dash * 2):
+        draw.line((x, y1, min(x + dash, x2), y1), fill=dash_color, width=w)
+        draw.line((x, y2, min(x + dash, x2), y2), fill=dash_color, width=w)
+    for y in range(y1, y2, dash * 2):
+        draw.line((x1, y, x1, min(y + dash, y2)), fill=dash_color, width=w)
+        draw.line((x2, y, x2, min(y + dash, y2)), fill=dash_color, width=w)
+    return copy_img
 
 
 def _format_size(size_bytes: int) -> str:
@@ -143,9 +179,21 @@ class RationCardPage(QWidget):
         self._generated_front = None
         self._generated_back = None
         self._card_dims = CardDimensions(width=85.6, height=54.0, unit="mm", dpi=300)
+        self._updating_dims = False
+        self._aspect_ratio = 85.6 / 54.0
         self._loading_form = False
         self._worker: RationExtractionWorker | None = None
         self._spinner_idx = 0
+
+        self._live_preview_timer = QTimer(self)
+        self._live_preview_timer.setSingleShot(True)
+        self._live_preview_timer.setInterval(200)
+        self._live_preview_timer.timeout.connect(lambda: self._render_card(switch_tab=False))
+
+        self._preview_spinner_idx = 0
+        self._preview_spinner_timer = QTimer(self)
+        self._preview_spinner_timer.setInterval(90)
+        self._preview_spinner_timer.timeout.connect(self._tick_preview_spinner)
 
         self._spinner_timer = QTimer(self)
         self._spinner_timer.setInterval(90)
@@ -298,7 +346,7 @@ class RationCardPage(QWidget):
         scroll.setStyleSheet("QScrollArea { border: none; background-color: #FFFFFF; }")
 
         container = QWidget()
-        container.setStyleSheet("background-color: #FFFFFF;")
+        container.setObjectName("DetailsTabBody")
         layout = QVBoxLayout(container)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
@@ -505,11 +553,115 @@ class RationCardPage(QWidget):
         scroll.setStyleSheet("QScrollArea { border: none; background-color: #FFFFFF; }")
 
         tab = QWidget()
-        tab.setStyleSheet("background-color: #FFFFFF;")
+        tab.setObjectName("PreviewTabBody")
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
+        # Card Dimensions & Print Quality panel (matches Agri Card)
+        dims_group = QGroupBox("Card Dimensions & Print Quality (Lossless Rendering)")
+        dims_grid = QGridLayout(dims_group)
+        dims_grid.setHorizontalSpacing(10)
+        dims_grid.setVerticalSpacing(8)
+
+        self.preset_combo = QComboBox()
+        for label, *_ in CARD_PRESETS:
+            self.preset_combo.addItem(label)
+        self.preset_combo.addItem("Custom")
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
+
+        self.unit_combo = QComboBox()
+        self.unit_combo.addItems(["mm", "cm", "in", "px"])
+        self.unit_combo.currentTextChanged.connect(self._on_unit_changed)
+
+        self.width_spin = QDoubleSpinBox()
+        self.width_spin.setRange(1.0, 5000.0)
+        self.width_spin.setDecimals(2)
+        self.width_spin.setValue(85.6)
+        self.width_spin.valueChanged.connect(self._on_width_changed)
+
+        self.height_spin = QDoubleSpinBox()
+        self.height_spin.setRange(1.0, 5000.0)
+        self.height_spin.setDecimals(2)
+        self.height_spin.setValue(54.0)
+        self.height_spin.valueChanged.connect(self._on_height_changed)
+
+        self.dpi_spin = QSpinBox()
+        self.dpi_spin.setRange(72, 600)
+        self.dpi_spin.setSingleStep(50)
+        self.dpi_spin.setValue(300)
+        self.dpi_spin.valueChanged.connect(self._on_dim_param_changed)
+
+        self.radius_spin = QDoubleSpinBox()
+        self.radius_spin.setRange(0.0, 8.0)
+        self.radius_spin.setDecimals(1)
+        self.radius_spin.setSuffix(" mm")
+        self.radius_spin.setValue(0.0)
+        self.radius_spin.valueChanged.connect(self._on_dim_param_changed)
+
+        self.bleed_spin = QDoubleSpinBox()
+        self.bleed_spin.setRange(0.0, 6.0)
+        self.bleed_spin.setDecimals(1)
+        self.bleed_spin.setSuffix(" mm")
+        self.bleed_spin.setValue(0.0)
+        self.bleed_spin.valueChanged.connect(self._on_dim_param_changed)
+
+        self.lock_ratio_cb = QCheckBox("Lock aspect ratio")
+        self.lock_ratio_cb.setChecked(True)
+        self.lock_ratio_cb.toggled.connect(self._on_lock_ratio_toggled)
+
+        self.apply_dims_btn = QPushButton("Apply & Re-render")
+        self.apply_dims_btn.setIcon(self._std_icon(QStyle.StandardPixmap.SP_DialogApplyButton))
+        self.apply_dims_btn.clicked.connect(lambda: self._render_card(switch_tab=False))
+
+        self.dims_summary_label = QLabel("")
+        self.dims_summary_label.setStyleSheet("color: #084C2E; font-weight: 600; font-size: 12px;")
+
+        dims_grid.addWidget(QLabel("Preset:"), 0, 0)
+        dims_grid.addWidget(self.preset_combo, 0, 1, 1, 3)
+        dims_grid.addWidget(QLabel("Unit:"), 0, 4)
+        dims_grid.addWidget(self.unit_combo, 0, 5)
+
+        dims_grid.addWidget(QLabel("Width:"), 1, 0)
+        dims_grid.addWidget(self.width_spin, 1, 1)
+        dims_grid.addWidget(QLabel("Height:"), 1, 2)
+        dims_grid.addWidget(self.height_spin, 1, 3)
+        dims_grid.addWidget(QLabel("DPI:"), 1, 4)
+        dims_grid.addWidget(self.dpi_spin, 1, 5)
+
+        dims_grid.addWidget(QLabel("Corner Radius:"), 2, 0)
+        dims_grid.addWidget(self.radius_spin, 2, 1)
+        dims_grid.addWidget(QLabel("Bleed:"), 2, 2)
+        dims_grid.addWidget(self.bleed_spin, 2, 3)
+        dims_grid.addWidget(self.lock_ratio_cb, 2, 4, 1, 2)
+
+        dims_grid.addWidget(self.dims_summary_label, 3, 0, 1, 4)
+        dims_grid.addWidget(self.apply_dims_btn, 3, 4, 1, 2)
+
+        layout.addWidget(dims_group)
+        self._update_dims_summary()
+
+        # Live preview loading bar / status indicator
+        self.preview_status_frame = QFrame()
+        self.preview_status_frame.setObjectName("PreviewStatusBarDone")
+        status_layout = QVBoxLayout(self.preview_status_frame)
+        status_layout.setContentsMargins(12, 7, 12, 7)
+        status_layout.setSpacing(4)
+
+        self.preview_status_label = QLabel("Ready — adjust any dimension or field to update the live preview.")
+        self.preview_status_label.setStyleSheet("color: #2E5A40; font-size: 12px; font-weight: 600; background: transparent;")
+
+        self.preview_loader = QProgressBar()
+        self.preview_loader.setObjectName("PreviewLoader")
+        self.preview_loader.setRange(0, 0)
+        self.preview_loader.setTextVisible(False)
+        self.preview_loader.hide()
+
+        status_layout.addWidget(self.preview_status_label)
+        status_layout.addWidget(self.preview_loader)
+        layout.addWidget(self.preview_status_frame)
+
+        # Export actions row
         bar = QHBoxLayout()
         self.preview_info = QLabel("Upload a PDF or type details, then view your generated Ration Card here.")
         self.preview_info.setStyleSheet("color: #4A6657; font-size: 12px;")
@@ -555,6 +707,135 @@ class RationCardPage(QWidget):
         scroll.setWidget(tab)
         return scroll
 
+    @staticmethod
+    def _decimals_for_unit(unit: str) -> int:
+        if unit == "px":
+            return 0
+        if unit == "in":
+            return 4
+        if unit == "cm":
+            return 3
+        return 2
+
+    def _read_dimensions(self) -> CardDimensions:
+        return CardDimensions(
+            width=float(self.width_spin.value()),
+            height=float(self.height_spin.value()),
+            unit=self.unit_combo.currentText(),
+            dpi=int(self.dpi_spin.value()),
+            corner_radius_mm=float(self.radius_spin.value()),
+            bleed_mm=float(self.bleed_spin.value()),
+        )
+
+    def _update_dims_summary(self) -> None:
+        dims = self._read_dimensions()
+        self._card_dims = dims
+        ow, oh = dims.output_pixel_size
+        self.dims_summary_label.setText(
+            f"Output: {ow} × {oh} px  |  {dims.dpi} DPI  |  "
+            f"{dims.width_mm:.1f} × {dims.height_mm:.1f} mm"
+            + (f"  (+{dims.bleed_mm:.1f} mm bleed)" if dims.bleed_mm > 0 else "")
+        )
+
+    def _on_lock_ratio_toggled(self, checked: bool) -> None:
+        if checked and self.height_spin.value() > 0:
+            self._aspect_ratio = self.width_spin.value() / self.height_spin.value()
+
+    def _on_preset_changed(self, index: int) -> None:
+        if index < 0 or index >= len(CARD_PRESETS):
+            return
+        _, w, h, unit, dpi = CARD_PRESETS[index]
+        decimals = self._decimals_for_unit(unit)
+        self._updating_dims = True
+        try:
+            self.unit_combo.setCurrentText(unit)
+            self.width_spin.setDecimals(decimals)
+            self.height_spin.setDecimals(decimals)
+            self.width_spin.setValue(w)
+            self.height_spin.setValue(h)
+            self.dpi_spin.setValue(dpi)
+            self._aspect_ratio = w / h if h > 0 else 1.585
+        finally:
+            self._updating_dims = False
+        self._update_dims_summary()
+        self._schedule_dims_refresh()
+
+    def _on_unit_changed(self, new_unit: str) -> None:
+        if self._updating_dims:
+            return
+        mm_w = self._card_dims.width_mm
+        mm_h = self._card_dims.height_mm
+        dpi = int(self.dpi_spin.value())
+        if new_unit == "mm":
+            w, h = mm_w, mm_h
+        elif new_unit == "cm":
+            w, h = mm_w / 10.0, mm_h / 10.0
+        elif new_unit == "in":
+            w, h = mm_w / 25.4, mm_h / 25.4
+        else:
+            w = (mm_w / 25.4) * dpi
+            h = (mm_h / 25.4) * dpi
+        decimals = self._decimals_for_unit(new_unit)
+        self._updating_dims = True
+        try:
+            self.width_spin.setDecimals(decimals)
+            self.height_spin.setDecimals(decimals)
+            self.width_spin.setValue(w)
+            self.height_spin.setValue(h)
+            self.preset_combo.setCurrentIndex(len(CARD_PRESETS))
+        finally:
+            self._updating_dims = False
+        self._update_dims_summary()
+        self._schedule_dims_refresh()
+
+    def _on_width_changed(self, new_w: float) -> None:
+        if self._updating_dims:
+            return
+        self._updating_dims = True
+        try:
+            if self.lock_ratio_cb.isChecked() and self._aspect_ratio > 0:
+                self.height_spin.setValue(max(0.1, new_w / self._aspect_ratio))
+            self.preset_combo.setCurrentIndex(len(CARD_PRESETS))
+        finally:
+            self._updating_dims = False
+        self._update_dims_summary()
+        self._schedule_dims_refresh()
+
+    def _on_height_changed(self, new_h: float) -> None:
+        if self._updating_dims:
+            return
+        self._updating_dims = True
+        try:
+            if self.lock_ratio_cb.isChecked() and self._aspect_ratio > 0:
+                self.width_spin.setValue(max(0.1, new_h * self._aspect_ratio))
+            self.preset_combo.setCurrentIndex(len(CARD_PRESETS))
+        finally:
+            self._updating_dims = False
+        self._update_dims_summary()
+        self._schedule_dims_refresh()
+
+    def _on_dim_param_changed(self, *args) -> None:
+        if self._updating_dims:
+            return
+        self._update_dims_summary()
+        self._schedule_dims_refresh()
+
+    def _tick_preview_spinner(self) -> None:
+        self._preview_spinner_idx = (self._preview_spinner_idx + 1) % len(SPINNER_FRAMES)
+        frame = SPINNER_FRAMES[self._preview_spinner_idx]
+        ow, oh = self._card_dims.output_pixel_size
+        self.preview_status_label.setText(f"{frame}  Updating Ration Card preview ({ow} × {oh} px @ {self._card_dims.dpi} DPI)...")
+
+    def _schedule_dims_refresh(self) -> None:
+        if self.tabs.currentIndex() == 1:
+            self.preview_status_frame.setObjectName("PreviewStatusBar")
+            self.preview_status_frame.style().unpolish(self.preview_status_frame)
+            self.preview_status_frame.style().polish(self.preview_status_frame)
+            self.preview_loader.show()
+            if not self._preview_spinner_timer.isActive():
+                self._preview_spinner_timer.start()
+            self._live_preview_timer.start()
+
     def _on_tab_changed(self, index: int) -> None:
         if index == 1:
             self._render_card(switch_tab=False)
@@ -562,18 +843,39 @@ class RationCardPage(QWidget):
     def _render_card(self, switch_tab: bool = True) -> None:
         self._sync_form_to_record()
         rec = self._active_record()
-        front_img, back_img = generate_ration_cards(rec, dims=self._card_dims)
+        dims = self._read_dimensions()
+        self._card_dims = dims
+        self._update_dims_summary()
+
+        keep_alpha = dims.corner_radius_mm > 0 or dims.bleed_mm > 0
+        front_img, back_img = generate_ration_cards(rec, dims=dims, keep_alpha=keep_alpha)
         self._generated_front = front_img
         self._generated_back = back_img
 
+        pf = _add_preview_bleed_guide(front_img, dims)
+        pb = _add_preview_bleed_guide(back_img, dims)
         self.front_preview.setPixmap(
-            _pil_to_qpixmap(front_img).scaled(700, 440, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            _pil_to_qpixmap(pf, preview_bg=True).scaled(700, 440, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         )
         self.back_preview.setPixmap(
-            _pil_to_qpixmap(back_img).scaled(700, 440, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            _pil_to_qpixmap(pb, preview_bg=True).scaled(700, 440, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         )
         label = rec.head_name.strip() or rec.ufc_number.strip() or "Manual Entry"
-        self.preview_info.setText(f"Live preview: {label}  ({front_img.width}×{front_img.height} px @ {self._card_dims.dpi} DPI)")
+        ow, oh = dims.output_pixel_size
+        self.preview_info.setText(f"Live preview: {label}  ({ow}×{oh} px @ {dims.dpi} DPI)")
+
+        self._preview_spinner_timer.stop()
+        self.preview_loader.hide()
+        self.preview_status_frame.setObjectName("PreviewStatusBarDone")
+        self.preview_status_frame.style().unpolish(self.preview_status_frame)
+        self.preview_status_frame.style().polish(self.preview_status_frame)
+        extras = []
+        if dims.corner_radius_mm > 0:
+            extras.append(f"radius {dims.corner_radius_mm:.1f} mm")
+        if dims.bleed_mm > 0:
+            extras.append(f"bleed {dims.bleed_mm:.1f} mm")
+        extra_str = f"  •  {', '.join(extras)}" if extras else ""
+        self.preview_status_label.setText(f"✓  Preview updated — {ow} × {oh} px @ {dims.dpi} DPI{extra_str}")
         if switch_tab:
             self.tabs.setCurrentIndex(1)
 

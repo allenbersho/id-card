@@ -310,6 +310,9 @@ QProgressBar#PreviewLoader::chunk {
     background-color: #084C2E;
     border-radius: 4px;
 }
+QWidget#DetailsTabBody, QWidget#PreviewTabBody {
+    background-color: #FFFFFF;
+}
 QLabel#WarningBox {
     background-color: #FFF8E1;
     color: #7A4F01;
@@ -1261,7 +1264,7 @@ class MainWindow(QMainWindow):
         scroll.setStyleSheet("QScrollArea { border: none; background-color: #FFFFFF; }")
 
         container = QWidget()
-        container.setStyleSheet("background-color: #FFFFFF;")
+        container.setObjectName("DetailsTabBody")
         layout = QVBoxLayout(container)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
@@ -1404,7 +1407,7 @@ class MainWindow(QMainWindow):
         scroll.setStyleSheet("QScrollArea { border: none; background-color: #FFFFFF; }")
 
         tab = QWidget()
-        tab.setStyleSheet("background-color: #FFFFFF;")
+        tab.setObjectName("PreviewTabBody")
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
