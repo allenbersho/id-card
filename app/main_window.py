@@ -588,6 +588,7 @@ class MainWindow(QMainWindow):
 
         self.uploaded_files: list[Path] = []
         self.records: dict[Path, FarmerRecord] = {}
+        self._manual_record = FarmerRecord(source_pdf="")
         self._generated_front = None
         self._generated_back = None
         self._current_dims = CardDimensions()
@@ -605,6 +606,11 @@ class MainWindow(QMainWindow):
         self._hide_progress_timer = QTimer(self)
         self._hide_progress_timer.setSingleShot(True)
         self._hide_progress_timer.timeout.connect(lambda: self.progress_card.hide())
+
+        self._live_preview_timer = QTimer(self)
+        self._live_preview_timer.setSingleShot(True)
+        self._live_preview_timer.setInterval(200)
+        self._live_preview_timer.timeout.connect(lambda: self._render_current_card(switch_tab=False))
 
         self._build_ui()
         self._load_template_previews()
@@ -1264,8 +1270,8 @@ class MainWindow(QMainWindow):
         self._set_preview_pixmaps(front_pm, back_pm)
 
     def _on_tab_changed(self, index: int) -> None:
-        # Refresh generated card preview whenever user switches to the "Generated ID Card" tab
-        if index == 1 and self._current_pdf() is not None:
+        # Always render the latest form details (uploaded PDF or manual entry) on the preview tab
+        if index == 1:
             self._render_current_card(switch_tab=False)
 
     def _read_dimensions(self) -> CardDimensions:
@@ -1362,16 +1368,33 @@ class MainWindow(QMainWindow):
             return
         self._update_dims_summary()
 
-    def _render_current_card(self, switch_tab: bool = True) -> None:
+    def _active_record(self) -> FarmerRecord:
+        """Return the selected PDF's record, or the manual-entry record when no PDF is uploaded."""
         path = self._current_pdf()
-        if path is None:
-            return
-        record = self.records.get(path)
-        if record is None:
-            record = FarmerRecord(source_pdf=str(path))
-            self.records[path] = record
+        if path is not None:
+            record = self.records.get(path)
+            if record is None:
+                record = FarmerRecord(source_pdf=str(path))
+                self.records[path] = record
+            return record
+        return self._manual_record
 
-        self._sync_form_to_record()
+    def _has_any_details(self, record: FarmerRecord) -> bool:
+        return bool(
+            record.name.strip()
+            or record.gender.strip()
+            or record.dob.strip()
+            or record.mobile.strip()
+            or record.aadhaar.strip()
+            or record.farmer_id.strip()
+            or record.address.strip()
+            or record.land_details
+        )
+
+    def _render_current_card(self, switch_tab: bool = True) -> None:
+        self._sync_form_to_record(schedule_preview=False)
+        path = self._current_pdf()
+        record = self._active_record()
         dims = self._read_dimensions()
         self._current_dims = dims
         self._update_dims_summary()
@@ -1381,10 +1404,11 @@ class MainWindow(QMainWindow):
         self._generated_back = back_img
 
         self._set_preview_pixmaps(_pil_to_qpixmap(front_img), _pil_to_qpixmap(back_img))
-        self.save_front_btn.setEnabled(True)
-        self.save_back_btn.setEnabled(True)
-        self.save_pdf_btn.setEnabled(True)
-        label_name = record.name or path.name
+        has_content = self._has_any_details(record) or path is not None
+        self.save_front_btn.setEnabled(has_content)
+        self.save_back_btn.setEnabled(has_content)
+        self.save_pdf_btn.setEnabled(has_content)
+        label_name = record.name.strip() or (path.name if path else "Manual Entry")
         ow, oh = dims.output_pixel_size
         self.preview_info_label.setText(f"Live preview: {label_name}  ({ow}×{oh} px @ {dims.dpi} DPI)")
         if switch_tab:
@@ -1401,9 +1425,8 @@ class MainWindow(QMainWindow):
             img = self._generated_front if side == "front" else self._generated_back
         if img is None:
             return
-        path = self._current_pdf()
-        rec = self.records.get(path) if path else None
-        base = (rec.farmer_id or rec.name or "farmer_id").strip().replace(" ", "_") if rec else "farmer_id"
+        rec = self._active_record()
+        base = (rec.farmer_id or rec.name or "farmer_id").strip().replace(" ", "_")
         out_path, _ = QFileDialog.getSaveFileName(
             self,
             f"Save {side.title()} ID Card PNG",
@@ -1421,9 +1444,8 @@ class MainWindow(QMainWindow):
             self._render_current_card(switch_tab=False)
         if self._generated_front is None or self._generated_back is None:
             return
-        path = self._current_pdf()
-        rec = self.records.get(path) if path else None
-        base = (rec.farmer_id or rec.name or "farmer_id").strip().replace(" ", "_") if rec else "farmer_id"
+        rec = self._active_record()
+        base = (rec.farmer_id or rec.name or "farmer_id").strip().replace(" ", "_")
         out_path, _ = QFileDialog.getSaveFileName(
             self,
             "Export Print-Ready PDF",
@@ -1492,6 +1514,7 @@ class MainWindow(QMainWindow):
             return
         self.uploaded_files.clear()
         self.records.clear()
+        self._manual_record = FarmerRecord(source_pdf="")
         self.file_list.clear()
         self.clear_button.setEnabled(False)
         self.extract_button.setEnabled(False)
@@ -1502,19 +1525,20 @@ class MainWindow(QMainWindow):
         self.save_pdf_btn.setEnabled(False)
         self._generated_front = None
         self._generated_back = None
-        self.preview_info_label.setText("Showing base template. Upload a PDF or click 'Generate & View ID Card'.")
+        self.preview_info_label.setText("Showing base template. Upload a PDF or type details to generate live.")
         self._load_template_previews()
-        self.selected_file_label.setText("No PDF selected yet. Upload a PDF to begin.")
-        self._load_record_into_form(FarmerRecord())
+        self.selected_file_label.setText("No PDF selected — you can upload a PDF or type details directly below.")
+        self._load_record_into_form(self._manual_record)
         self.validation_banner.hide()
         self.progress_card.hide()
-        self.statusBar().showMessage("File list cleared. Upload a PDF to get started.")
+        self.statusBar().showMessage("File list cleared. Upload a PDF or type details directly.")
 
     def _on_file_selected(self, row: int) -> None:
         path = self._current_pdf()
         if path is None:
-            self.selected_file_label.setText("No PDF selected yet. Upload a PDF to begin.")
-            self._load_record_into_form(FarmerRecord())
+            self.selected_file_label.setText("No PDF selected — you can upload a PDF or type details directly below.")
+            self._load_record_into_form(self._manual_record)
+            self.generate_button.setEnabled(self._has_any_details(self._manual_record))
             self.validation_banner.hide()
             return
 
@@ -1640,17 +1664,10 @@ class MainWindow(QMainWindow):
             self.land_table.removeRow(row)
             self._sync_form_to_record()
 
-    def _sync_form_to_record(self, *args) -> None:
+    def _sync_form_to_record(self, *args, schedule_preview: bool = True) -> None:
         if self._loading_form:
             return
-        path = self._current_pdf()
-        if path is None:
-            return
-
-        record = self.records.get(path)
-        if record is None:
-            record = FarmerRecord(source_pdf=str(path))
-            self.records[path] = record
+        record = self._active_record()
 
         record.name = self.name_input.text().strip()
         record.gender = self.gender_input.currentText().strip()
@@ -1678,9 +1695,22 @@ class MainWindow(QMainWindow):
                 rows.append(detail)
         record.land_details = rows
 
+        has_content = self._has_any_details(record)
+        self.generate_button.setEnabled(has_content or self._current_pdf() is not None)
+        self.save_front_btn.setEnabled(has_content or self._current_pdf() is not None)
+        self.save_back_btn.setEnabled(has_content or self._current_pdf() is not None)
+        self.save_pdf_btn.setEnabled(has_content or self._current_pdf() is not None)
+
         ocr_warnings = [w for w in record.warnings if "scanned" in w.lower() or "ocr" in w.lower()]
         record.warnings = ocr_warnings + validate_record(record)
         self._update_validation_banner(record)
+
+        if schedule_preview:
+            if self.tabs.currentIndex() == 1:
+                self._live_preview_timer.start()
+            elif has_content:
+                label_name = record.name.strip() or (self._current_pdf().name if self._current_pdf() else "Manual Entry")
+                self.preview_info_label.setText(f"Ready to preview: {label_name} (switch tab or click Generate & View)")
 
     def _update_validation_banner(self, record: FarmerRecord) -> None:
         if not record.extracted and not any(
