@@ -1000,11 +1000,25 @@ class MainWindow(QMainWindow):
 
         body_layout.addStretch(3)
 
-        # Crisp footer label resting on the dark teal-navy wave banner
-        hint = QLabel("Alen CardStudio  •  Templates: template/agricuture/  |  template/ration/")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setStyleSheet("color: #DCE9F5; font-size: 11px; font-weight: 600; background: transparent;")
-        body_layout.addWidget(hint)
+        # Clean production footer resting on the dark teal-navy wave banner
+        footer_row = QHBoxLayout()
+        footer_row.setContentsMargins(12, 0, 12, 6)
+
+        footer_left = QLabel("© 2026 Alen Net Center. All rights reserved.")
+        footer_left.setStyleSheet("color: #DCE9F5; font-size: 11px; font-weight: 600; background: transparent;")
+
+        footer_center = QLabel("Alen CardStudio")
+        footer_center.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        footer_center.setStyleSheet("color: #FFFFFF; font-size: 11px; font-weight: 700; background: transparent;")
+
+        footer_right = QLabel("Desktop Edition  •  v1.0")
+        footer_right.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        footer_right.setStyleSheet("color: #B8D4E8; font-size: 11px; font-weight: 500; background: transparent;")
+
+        footer_row.addWidget(footer_left, stretch=1)
+        footer_row.addWidget(footer_center, stretch=1)
+        footer_row.addWidget(footer_right, stretch=1)
+        body_layout.addLayout(footer_row)
 
         outer_layout.addWidget(body, stretch=1)
         return page
