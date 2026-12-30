@@ -229,17 +229,107 @@ def _clean_cell_wrap(value: str) -> str:
     return value
 
 
+def _extract_farmer_photo_from_ocr_page(img, ocr_items: list) -> bytes:
+    """Detect and crop the farmer portrait right below the 'Farmer Photograph' label."""
+    import cv2
+    import numpy as np
+
+    if not ocr_items:
+        return b""
+
+    label_box = None
+    for entry in ocr_items:
+        if not entry or len(entry) < 2:
+            continue
+        text = str(entry[1]).lower()
+        if "photograph" in text or "photo" in text:
+            label_box = entry[0]
+            break
+
+    if label_box is None:
+        return b""
+
+    xs = [pt[0] for pt in label_box]
+    ys = [pt[1] for pt in label_box]
+    lx1, lx2 = int(min(xs)), int(max(xs))
+    ly2 = int(max(ys))
+
+    # Search cleanly below the label for the square/portrait photo box
+    ry1 = max(0, ly2 + 2)
+    ry2 = min(img.shape[0], ly2 + 280)
+    rx1 = max(0, lx1 - 60)
+    rx2 = min(img.shape[1], lx2 + 80)
+    roi = img[ry1:ry2, rx1:rx2]
+    if roi.size == 0:
+        return b""
+
+    gray = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY)
+    mask = (gray < 245).astype(np.uint8) * 255
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best_rect = None
+    best_area = 0
+    for c in contours:
+        x, y, cw, ch = cv2.boundingRect(c)
+        if not (55 <= cw <= 280 and 65 <= ch <= 280):
+            continue
+        ratio = cw / float(ch)
+        # Filter out wide section divider bars — keep only portrait/square photo shapes
+        if not (0.55 <= ratio <= 1.35):
+            continue
+        area = cw * ch
+        if area > best_area:
+            best_area = area
+            best_rect = (x, y, cw, ch)
+
+    if best_rect is None:
+        return b""
+
+    x, y, cw, ch = best_rect
+    crop = roi[y : y + ch, x : x + cw]
+    # Re-crop tightly as PNG bytes
+    ok, buf = cv2.imencode(".png", cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
+    return buf.tobytes() if ok else b""
+
+
+def _extract_farmer_photo_digital(doc: fitz.Document, page: fitz.Page) -> bytes:
+    """Fallback for digital PDFs with a standalone embedded portrait image."""
+    best_bytes = b""
+    best_area = 0.0
+    for img in page.get_images(full=True):
+        xref = img[0]
+        rects = page.get_image_rects(xref)
+        if not rects:
+            continue
+        r = rects[0]
+        if not (40 <= r.width <= 320 and 45 <= r.height <= 320):
+            continue
+        ratio = r.width / max(1.0, r.height)
+        if not (0.55 <= ratio <= 1.35):
+            continue
+        area = r.width * r.height
+        if area > best_area:
+            try:
+                best_bytes = doc.extract_image(xref).get("image", b"")
+                best_area = area
+            except Exception:
+                continue
+    return best_bytes
+
+
 def _try_rapidocr_pdf(
     pdf_path: Path,
     progress_callback: ProgressCallback | None = None,
-) -> tuple[str, list[list[list[str]]], str | None]:
-    """Run completely offline OCR using rapidocr-onnxruntime and extract bordered tables."""
+) -> tuple[str, list[list[list[str]]], bytes, str | None]:
+    """Run completely offline OCR using rapidocr-onnxruntime, extract bordered tables and photo."""
     global _RAPID_OCR_ENGINE
     try:
         import numpy as np
         from rapidocr_onnxruntime import RapidOCR
     except ImportError:
-        return "", [], "rapidocr-onnxruntime is not installed."
+        return "", [], b"", "rapidocr-onnxruntime is not installed."
 
     try:
         if _RAPID_OCR_ENGINE is None:
@@ -248,6 +338,7 @@ def _try_rapidocr_pdf(
 
         chunks: list[str] = []
         ocr_tables: list[list[list[str]]] = []
+        photo_bytes = b""
         with fitz.open(pdf_path) as doc:
             total_pages = max(1, len(doc))
             for idx, page in enumerate(doc):
@@ -264,6 +355,8 @@ def _try_rapidocr_pdf(
                 result, _ = _RAPID_OCR_ENGINE(img)
                 page_items = result or []
                 if page_items:
+                    if not photo_bytes:
+                        photo_bytes = _extract_farmer_photo_from_ocr_page(img, page_items)
                     page_text = _group_ocr_lines(page_items)
                     if page_text.strip():
                         chunks.append(page_text)
@@ -271,9 +364,9 @@ def _try_rapidocr_pdf(
                     if page_tables:
                         ocr_tables.extend(page_tables)
 
-        return "\n\n".join(chunks).strip(), ocr_tables, None
+        return "\n\n".join(chunks).strip(), ocr_tables, photo_bytes, None
     except Exception as exc:
-        return "", [], f"RapidOCR failed ({exc})."
+        return "", [], b"", f"RapidOCR failed ({exc})."
 
 
 def _try_tesseract_pdf(
@@ -671,10 +764,18 @@ def extract_farmer_record(
     if len(full_text) >= 20:
         record.extraction_method = "text"
         record.raw_text = full_text
+        try:
+            with fitz.open(path) as doc:
+                if len(doc) > 0:
+                    record.photo_bytes = _extract_farmer_photo_digital(doc, doc[0])
+        except Exception:
+            pass
         _report(progress_callback, 70, "Embedded text found! Parsing fields...")
     else:
         _report(progress_callback, 28, "Scanned PDF detected — starting offline OCR...")
-        ocr_text, ocr_tables, rapid_err = _try_rapidocr_pdf(path, progress_callback=progress_callback)
+        ocr_text, ocr_tables, photo_bytes, rapid_err = _try_rapidocr_pdf(path, progress_callback=progress_callback)
+        if photo_bytes:
+            record.photo_bytes = photo_bytes
         if ocr_text:
             record.extraction_method = "ocr"
             record.raw_text = ocr_text

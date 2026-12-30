@@ -243,6 +243,38 @@ def _prepare_canvas(template_path: Path, dims: CardDimensions) -> tuple[Image.Im
     return base, tw / BASE_W, th / BASE_H
 
 
+def _paste_cover_photo(card: Image.Image, draw: ImageDraw.ImageDraw, photo_bytes: bytes, box: tuple[int, int, int, int], border_px: int = 2) -> None:
+    """Paste a portrait image into box (x1, y1, x2, y2), center-cropped with a clean border."""
+    if not photo_bytes:
+        return
+    try:
+        from io import BytesIO
+
+        photo = Image.open(BytesIO(photo_bytes)).convert("RGB")
+        x1, y1, x2, y2 = box
+        tw, th = max(1, x2 - x1), max(1, y2 - y1)
+        src_w, src_h = photo.size
+        target_ratio = tw / float(th)
+        src_ratio = src_w / float(src_h)
+
+        if src_ratio > target_ratio:
+            crop_w = int(round(src_h * target_ratio))
+            cx = (src_w - crop_w) // 2
+            photo = photo.crop((cx, 0, cx + crop_w, src_h))
+        else:
+            crop_h = int(round(src_w / target_ratio))
+            cy = (src_h - crop_h) // 2
+            photo = photo.crop((0, cy, src_w, cy + crop_h))
+
+        photo = photo.resize((tw, th), Image.Resampling.LANCZOS)
+        # Subtle white outer mat + crisp dark-green hairline border
+        pad = max(2, border_px * 2)
+        draw.rectangle((x1 - pad, y1 - pad, x2 + pad, y2 + pad), fill=WHITE, outline=DARK_GREEN, width=max(1, border_px))
+        card.paste(photo, (x1, y1))
+    except Exception:
+        pass
+
+
 def generate_front_card(
     record: FarmerRecord,
     dims: CardDimensions | None = None,
@@ -256,6 +288,12 @@ def generate_front_card(
 
     def px(x: float, y: float) -> tuple[int, int]:
         return round(x * sx), round(y * sy)
+
+    # Farmer photograph placed in the left-hand portrait slot (same place as Ration Card)
+    if record.photo_bytes:
+        p1x, p1y = px(38, 198)
+        p2x, p2y = px(256, 464)
+        _paste_cover_photo(card, draw, record.photo_bytes, (p1x, p1y, p2x, p2y), border_px=max(1, round(2 * sf)))
 
     font_name = _load_font(round(36 * sf), bold=True)
     font_value = _load_font(round(30 * sf), bold=True)

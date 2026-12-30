@@ -469,6 +469,7 @@ def _copy_record(rec: FarmerRecord) -> FarmerRecord:
         aadhaar=rec.aadhaar,
         farmer_id=rec.farmer_id,
         address=rec.address,
+        photo_bytes=rec.photo_bytes,
         land_details=[
             LandDetail(d.district, d.sub_dist, d.village, d.khata, d.khasra, d.area)
             for d in rec.land_details
@@ -1281,7 +1282,10 @@ class MainWindow(QMainWindow):
         self.validation_banner.hide()
         layout.addWidget(self.validation_banner)
 
-        # Front side fields
+        # Front side fields + Farmer Photo side-by-side (matches Ration Card)
+        front_row = QHBoxLayout()
+        front_row.setSpacing(12)
+
         front_group = QGroupBox("Front Card Details")
         form_layout = QFormLayout(front_group)
         form_layout.setSpacing(9)
@@ -1312,7 +1316,25 @@ class MainWindow(QMainWindow):
         form_layout.addRow("Mobile:", self.mobile_input)
         form_layout.addRow("Aadhaar:", self.aadhaar_input)
         form_layout.addRow("Farmer ID:", self.farmer_id_input)
-        layout.addWidget(front_group)
+        front_row.addWidget(front_group, stretch=3)
+
+        photo_group = QGroupBox("Farmer Photo")
+        photo_layout = QVBoxLayout(photo_group)
+        photo_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.photo_label = QLabel("No photo")
+        self.photo_label.setFixedSize(116, 138)
+        self.photo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.photo_label.setStyleSheet(
+            "border: 1px dashed #9EB8AA; border-radius: 6px; background: #FAFDFB; color: #5D7869; font-size: 11px;"
+        )
+        self.change_photo_btn = QPushButton("Change Photo")
+        self.change_photo_btn.setObjectName("SecondaryButton")
+        self.change_photo_btn.clicked.connect(self._choose_farmer_photo)
+        photo_layout.addWidget(self.photo_label, alignment=Qt.AlignmentFlag.AlignCenter)
+        photo_layout.addWidget(self.change_photo_btn)
+        front_row.addWidget(photo_group, stretch=1)
+
+        layout.addLayout(front_row)
 
         # Back side fields: Address
         back_group = QGroupBox("Back Card Details — Address")
@@ -2033,6 +2055,34 @@ class MainWindow(QMainWindow):
         )
         self._hide_progress_timer.start(2200)
 
+    def _choose_farmer_photo(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Farmer Photo",
+            "",
+            "Images (*.png *.jpg *.jpeg *.webp)",
+        )
+        if not path:
+            return
+        data = Path(path).read_bytes()
+        rec = self._active_record()
+        rec.photo_bytes = data
+        self._update_farmer_photo_preview(data)
+        self.generate_button.setEnabled(True)
+        if self.tabs.currentIndex() == 1:
+            self._render_current_card(switch_tab=False, async_render=True)
+
+    def _update_farmer_photo_preview(self, photo_bytes: bytes) -> None:
+        if photo_bytes:
+            pm = QPixmap()
+            if pm.loadFromData(photo_bytes):
+                self.photo_label.setPixmap(
+                    pm.scaled(110, 132, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                )
+                return
+        self.photo_label.clear()
+        self.photo_label.setText("No photo")
+
     def _load_record_into_form(self, record: FarmerRecord) -> None:
         self._loading_form = True
         try:
@@ -2044,6 +2094,7 @@ class MainWindow(QMainWindow):
             self.farmer_id_input.setText(record.farmer_id)
             self.address_input.setPlainText(record.address)
             self.raw_text_view.setPlainText(record.raw_text)
+            self._update_farmer_photo_preview(record.photo_bytes)
 
             self.land_table.setRowCount(0)
             for row_data in record.land_details:

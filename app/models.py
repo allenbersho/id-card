@@ -35,6 +35,7 @@ class FarmerRecord:
     aadhaar: str = ""
     farmer_id: str = ""
     address: str = ""
+    photo_bytes: bytes = b""  # Extracted farmer portrait PNG/JPEG
     land_details: list[LandDetail] = field(default_factory=list)
 
     # Extraction metadata
