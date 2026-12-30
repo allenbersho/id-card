@@ -47,6 +47,7 @@ class CardDimensions:
     dpi: int = 300
     corner_radius_mm: float = 0.0
     bleed_mm: float = 0.0
+    font_scale: float = 1.0  # Text size multiplier (e.g., 1.0 = 100%, 1.2 = 120%)
 
     def to_mm(self, value: float) -> float:
         if self.unit == "mm":
@@ -284,7 +285,7 @@ def generate_front_card(
     dims = dims or CardDimensions(width=BASE_W, height=BASE_H, unit="px", dpi=300)
     card, sx, sy = _prepare_canvas(FRONT_TEMPLATE, dims)
     draw = ImageDraw.Draw(card)
-    sf = min(sx, sy)  # Uniform font scale so typography stays crisp and proportional
+    sf = min(sx, sy) * max(0.5, min(2.0, dims.font_scale))  # Uniform font scale
 
     def px(x: float, y: float) -> tuple[int, int]:
         return round(x * sx), round(y * sy)
@@ -293,7 +294,7 @@ def generate_front_card(
     if record.photo_bytes:
         p1x, p1y = px(38, 198)
         p2x, p2y = px(256, 464)
-        _paste_cover_photo(card, draw, record.photo_bytes, (p1x, p1y, p2x, p2y), border_px=max(1, round(2 * sf)))
+        _paste_cover_photo(card, draw, record.photo_bytes, (p1x, p1y, p2x, p2y), border_px=max(1, round(2 * min(sx, sy))))
 
     font_name = _load_font(round(36 * sf), bold=True)
     font_value = _load_font(round(30 * sf), bold=True)
@@ -304,7 +305,7 @@ def generate_front_card(
         y_name = 190
         for line in name_lines[:2]:
             draw.text(px(458, y_name), line, fill=TEXT_GREEN, font=font_name)
-            y_name += 44
+            y_name += round(44 * max(0.9, dims.font_scale))
 
     if record.gender.strip():
         draw.text(px(442, 290), record.gender.strip(), fill=TEXT_DARK, font=font_value)
@@ -348,7 +349,7 @@ def generate_back_card(
     dims = dims or CardDimensions(width=BASE_W, height=BASE_H, unit="px", dpi=300)
     card, sx, sy = _prepare_canvas(BACK_TEMPLATE, dims)
     draw = ImageDraw.Draw(card)
-    sf = min(sx, sy)
+    sf = min(sx, sy) * max(0.5, min(2.0, dims.font_scale))
 
     def px(x: float, y: float) -> tuple[int, int]:
         return round(x * sx), round(y * sy)
@@ -362,7 +363,7 @@ def generate_back_card(
         y_addr = 136
         for line in addr_lines[:4]:
             draw.text(px(78, y_addr), line, fill=TEXT_DARK, font=font_addr)
-            y_addr += 40
+            y_addr += round(40 * max(0.9, dims.font_scale))
 
     col_specs = [
         ("district", 78, 232),

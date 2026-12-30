@@ -606,6 +606,14 @@ class RationCardPage(QWidget):
         self.bleed_spin.setValue(0.0)
         self.bleed_spin.valueChanged.connect(self._on_dim_param_changed)
 
+        self.font_scale_spin = QSpinBox()
+        self.font_scale_spin.setRange(70, 160)
+        self.font_scale_spin.setSingleStep(5)
+        self.font_scale_spin.setSuffix(" %")
+        self.font_scale_spin.setValue(100)
+        self.font_scale_spin.setToolTip("Adjust text size across the Front and Back cards")
+        self.font_scale_spin.valueChanged.connect(self._on_dim_param_changed)
+
         self.lock_ratio_cb = QCheckBox("Lock aspect ratio")
         self.lock_ratio_cb.setChecked(True)
         self.lock_ratio_cb.toggled.connect(self._on_lock_ratio_toggled)
@@ -633,9 +641,11 @@ class RationCardPage(QWidget):
         dims_grid.addWidget(self.radius_spin, 2, 1)
         dims_grid.addWidget(QLabel("Bleed:"), 2, 2)
         dims_grid.addWidget(self.bleed_spin, 2, 3)
-        dims_grid.addWidget(self.lock_ratio_cb, 2, 4, 1, 2)
+        dims_grid.addWidget(QLabel("Font Size:"), 2, 4)
+        dims_grid.addWidget(self.font_scale_spin, 2, 5)
 
-        dims_grid.addWidget(self.dims_summary_label, 3, 0, 1, 4)
+        dims_grid.addWidget(self.lock_ratio_cb, 3, 0, 1, 2)
+        dims_grid.addWidget(self.dims_summary_label, 3, 2, 1, 2)
         dims_grid.addWidget(self.apply_dims_btn, 3, 4, 1, 2)
 
         layout.addWidget(dims_group)
@@ -725,6 +735,7 @@ class RationCardPage(QWidget):
             dpi=int(self.dpi_spin.value()),
             corner_radius_mm=float(self.radius_spin.value()),
             bleed_mm=float(self.bleed_spin.value()),
+            font_scale=float(self.font_scale_spin.value()) / 100.0,
         )
 
     def _update_dims_summary(self) -> None:

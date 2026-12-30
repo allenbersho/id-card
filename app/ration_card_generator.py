@@ -166,7 +166,7 @@ def generate_ration_front(
     """Render the populated front side of the Tamil Nadu Smart Ration Card."""
     dims = dims or CardDimensions(width=FRONT_W, height=FRONT_H, unit="px", dpi=300)
     qimg, sx, sy = _prepare_qimage(RATION_FRONT_TEMPLATE, dims, FRONT_W, FRONT_H)
-    sf = min(sx, sy)
+    sf = min(sx, sy) * max(0.5, min(2.0, dims.font_scale))
 
     painter = QPainter(qimg)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -246,7 +246,7 @@ def generate_ration_back(
     """Render the populated back side of the Tamil Nadu Smart Ration Card."""
     dims = dims or CardDimensions(width=BACK_W, height=BACK_H, unit="px", dpi=300)
     qimg, sx, sy = _prepare_qimage(RATION_BACK_TEMPLATE, dims, BACK_W, BACK_H)
-    sf = min(sx, sy)
+    sf = min(sx, sy) * max(0.5, min(2.0, dims.font_scale))
 
     painter = QPainter(qimg)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
