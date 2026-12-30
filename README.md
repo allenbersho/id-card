@@ -6,7 +6,7 @@ An offline **Python desktop application** built with **PySide6** that extracts d
 
 Download the latest **Windows 10/11 (64-bit)** setup installer from the **[Releases page](https://github.com/allenbersho/id-card/releases)**:
 
-- **Direct link (v1.1.0):** [`AlenCardStudio-Setup-1.1.0.exe`](https://github.com/allenbersho/id-card/releases/latest/download/AlenCardStudio-Setup-1.1.0.exe)
+- **Direct link (v1.2.0):** [`AlenCardStudio-Setup-1.2.0.exe`](https://github.com/allenbersho/id-card/releases/latest/download/AlenCardStudio-Setup-1.2.0.exe)
 
 > **Note:** Since the installer is unsigned, Windows SmartScreen may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway** to install.
 
